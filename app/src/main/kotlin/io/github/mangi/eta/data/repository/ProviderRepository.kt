@@ -9,6 +9,7 @@ import io.github.mangi.eta.data.db.ProviderWithModelsSeed
 import io.github.mangi.eta.data.db.toDomain
 import io.github.mangi.eta.data.db.toEntity
 import io.github.mangi.eta.data.db.toModelEntities
+import io.github.mangi.eta.data.model.GeminiEndpointMode
 import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
 import io.github.mangi.eta.data.model.CustomProviderSetting
@@ -16,6 +17,7 @@ import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
+import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -26,6 +28,7 @@ import io.github.mangi.eta.data.model.withModels
 import io.github.mangi.eta.data.model.withSortOrder
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
+import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import java.util.UUID
@@ -130,8 +133,8 @@ internal object ProviderRepository {
 
     suspend fun deleteProvider(id: String) {
         val deleted = mutationMutex.withLock {
-            val provider = providerById(id) ?: return@withLock false
-            if (provider.isBuiltIn) return@withLock false
+            providerById(id) ?: return@withLock false
+            SettingsDataStore.setBuiltinProvidersSeeded(true)
             forgetCredentials(id)
             dao().deleteProvider(id)
             true
@@ -139,6 +142,56 @@ internal object ProviderRepository {
         if (!deleted) return
         SettingsDataStore.clearSelectedModelIdForProvider(id)
         repairSelection()
+    }
+
+    suspend fun createFromTemplate(
+        template: ProviderAddTemplate,
+        defaultNameOverride: String? = null,
+    ): ProviderSetting {
+        val added = mutationMutex.withLock {
+            SettingsDataStore.setBuiltinProvidersSeeded(true)
+            val existing = allProviders()
+            val baseName = (defaultNameOverride ?: template.defaultName).trim().ifBlank { template.defaultName }
+            val resolvedName = deduplicateProviderName(baseName, existing)
+            val nextOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val id = newId()
+            val provider = template.createProvider(
+                id = id,
+                name = resolvedName,
+                sortOrder = nextOrder,
+            )
+            replaceProvider(provider)
+            provider
+        }
+        repairSelection()
+        return added
+    }
+
+    suspend fun addPresetProvider(presetId: String): ProviderSetting? {
+        val builtIn = BuiltinProviders.providerById(presetId) ?: return null
+        val added = mutationMutex.withLock {
+            SettingsDataStore.setBuiltinProvidersSeeded(true)
+            providerById(presetId)?.let { return@withLock it }
+            val nextOrder = (allProviders().maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val seeded = seedOfficialModelsIfEmpty(builtIn.withSortOrder(nextOrder))
+            replaceProvider(seeded)
+            seeded
+        }
+        repairSelection()
+        return added
+    }
+
+    private fun deduplicateProviderName(baseName: String, existing: List<ProviderSetting>): String {
+        val usedNames = existing.mapTo(mutableSetOf()) {
+            BuiltinProviders.localizedDisplayName(it.id, it.name).trim().lowercase()
+        }
+        existing.forEach { usedNames += it.name.trim().lowercase() }
+        if (baseName.lowercase() !in usedNames) return baseName
+        var suffix = 2
+        while ("$baseName $suffix".lowercase() in usedNames) {
+            suffix++
+        }
+        return "$baseName $suffix"
     }
 
     suspend fun copyProvider(id: String): ProviderSetting? {
@@ -182,19 +235,15 @@ internal object ProviderRepository {
         mutationMutex.withLock {
             val current = allProviders()
             if (current.isEmpty()) {
-                insertProviders(BuiltinProviders.PROVIDERS.map(::seedOfficialModelsIfEmpty))
-                SettingsDataStore.setOfficialModelCatalogRevision(OfficialModelCatalog.CURRENT_REVISION)
+                if (!SettingsDataStore.builtinProvidersSeeded()) {
+                    insertProviders(BuiltinProviders.PROVIDERS.map(::seedOfficialModelsIfEmpty))
+                    SettingsDataStore.setBuiltinProvidersSeeded(true)
+                    SettingsDataStore.setOfficialModelCatalogRevision(OfficialModelCatalog.CURRENT_REVISION)
+                }
                 return@withLock
             }
 
-            val existingIds = current.mapTo(mutableSetOf()) { it.id }
-            val missing = BuiltinProviders.PROVIDERS.filterNot { it.id in existingIds }
-            if (missing.isNotEmpty()) {
-                val nextOrder = (current.maxOfOrNull { it.sortOrder } ?: -1) + 1
-                insertProviders(missing.mapIndexed { index, provider ->
-                    seedOfficialModelsIfEmpty(provider.withSortOrder(nextOrder + index))
-                })
-            }
+            SettingsDataStore.setBuiltinProvidersSeeded(true)
             dao().clearLegacySystemPrompts(BuiltinProviders.LEGACY_DEFAULT_SYSTEM_PROMPTS)
             val appliedRevision = SettingsDataStore.officialModelCatalogRevision()
             if (appliedRevision < OfficialModelCatalog.CURRENT_REVISION) {
@@ -400,5 +449,83 @@ internal object ProviderRepository {
                 models = copiedModels,
             )
         }
+    }
+}
+
+/** RikkaHub 风格的提供商新建模板：按 API Key 协议接入与官方订阅账号（OAuth）分流。 */
+internal enum class ProviderAddTemplate(
+    val defaultName: String,
+    val isSubscription: Boolean,
+) {
+    OPENAI_API_KEY(defaultName = "OpenAI", isSubscription = false),
+    GEMINI_API_KEY(defaultName = "Gemini", isSubscription = false),
+    CLAUDE_API_KEY(defaultName = "Claude", isSubscription = false),
+    CUSTOM_API_KEY(defaultName = "Custom", isSubscription = false),
+    CHATGPT_SUBSCRIPTION(defaultName = "ChatGPT", isSubscription = true),
+    GROK_SUBSCRIPTION(defaultName = "Grok", isSubscription = true);
+
+    fun createProvider(
+        id: String,
+        name: String,
+        sortOrder: Int = 0,
+    ): ProviderSetting = when (this) {
+        OPENAI_API_KEY -> OpenAiCompatibleProviderSetting(
+            id = id,
+            name = name,
+            baseUrl = "https://api.openai.com/v1",
+            sourceType = ProviderSourceTypes.CUSTOM,
+            isBuiltIn = false,
+            sortOrder = sortOrder,
+            endpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS,
+            authMode = ProviderAuthModes.API_KEY,
+        )
+        GEMINI_API_KEY -> GeminiProviderSetting(
+            id = id,
+            name = name,
+            baseUrl = GeminiProviderSetting.DEFAULT_BASE_URL,
+            sourceType = ProviderSourceTypes.GEMINI,
+            isBuiltIn = false,
+            sortOrder = sortOrder,
+            endpointMode = GeminiEndpointMode.AI_STUDIO,
+        )
+        CLAUDE_API_KEY -> AnthropicProviderSetting(
+            id = id,
+            name = name,
+            baseUrl = "https://api.anthropic.com",
+            sourceType = ProviderSourceTypes.CUSTOM,
+            isBuiltIn = false,
+            sortOrder = sortOrder,
+            authMode = ProviderAuthModes.API_KEY,
+        )
+        CUSTOM_API_KEY -> CustomProviderSetting(
+            id = id,
+            name = name,
+            baseUrl = "",
+            sourceType = ProviderSourceTypes.CUSTOM,
+            isBuiltIn = false,
+            sortOrder = sortOrder,
+            endpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS,
+            authMode = ProviderAuthModes.API_KEY,
+        )
+        CHATGPT_SUBSCRIPTION -> OpenAiCompatibleProviderSetting(
+            id = id,
+            name = name,
+            baseUrl = ProviderConnectionProfile.OPENAI_CODEX.baseUrl,
+            sourceType = ProviderSourceTypes.OPENAI,
+            isBuiltIn = false,
+            sortOrder = sortOrder,
+            endpointMode = ProviderConnectionProfile.OPENAI_CODEX.endpointMode,
+            authMode = ProviderAuthModes.OPENAI_CHATGPT,
+        )
+        GROK_SUBSCRIPTION -> OpenAiCompatibleProviderSetting(
+            id = id,
+            name = name,
+            baseUrl = ProviderConnectionProfile.XAI_GROK.baseUrl,
+            sourceType = ProviderSourceTypes.XAI,
+            isBuiltIn = false,
+            sortOrder = sortOrder,
+            endpointMode = ProviderConnectionProfile.XAI_GROK.endpointMode,
+            authMode = ProviderAuthModes.XAI_GROK,
+        )
     }
 }

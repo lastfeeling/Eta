@@ -20,6 +20,8 @@ import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -513,6 +515,75 @@ class ProviderRepositoryTest {
         assertEquals("", ProviderRepository.providerById(BuiltinProviders.OPENAI_ID)?.systemPrompt)
         assertEquals("", ProviderRepository.providerById(BuiltinProviders.ZHIPU_ID)?.systemPrompt)
         assertEquals("思考过程请使用中文", ProviderRepository.providerById(BuiltinProviders.DEEPSEEK_ID)?.systemPrompt)
+    }
+
+    @Test
+    fun builtInProvidersCanBeDeletedAndNeverResurrectOnEnsureBuiltInsMerged() = runBlocking {
+        ProviderRepository.ensureBuiltInsMerged()
+        assertNotNull(ProviderRepository.providerById(BuiltinProviders.HUNYUAN_ID))
+        assertNotNull(ProviderRepository.providerById(BuiltinProviders.OPENAI_ID))
+
+        ProviderRepository.deleteProvider(BuiltinProviders.HUNYUAN_ID)
+        ProviderRepository.deleteProvider(BuiltinProviders.OPENAI_ID)
+        ProviderRepository.ensureBuiltInsMerged()
+
+        assertNull(ProviderRepository.providerById(BuiltinProviders.HUNYUAN_ID))
+        assertNull(ProviderRepository.providerById(BuiltinProviders.OPENAI_ID))
+
+        // 即使删除全部内置提供商，再次 ensureBuiltInsMerged 也不会重新塞回任何已删除项
+        ProviderRepository.allProviders().forEach { provider ->
+            ProviderRepository.deleteProvider(provider.id)
+        }
+        assertTrue(ProviderRepository.allProviders().isEmpty())
+        ProviderRepository.ensureBuiltInsMerged()
+        assertTrue(ProviderRepository.allProviders().isEmpty())
+        assertNull(SettingsDataStore.settings().selectedProviderId)
+        assertNull(SettingsDataStore.settings().selectedModelId)
+
+        // 用户仍可随时从预设列表中按需加回某一个预设提供商
+        val reAdded = requireNotNull(ProviderRepository.addPresetProvider(BuiltinProviders.DEEPSEEK_ID))
+        assertEquals(BuiltinProviders.DEEPSEEK_ID, reAdded.id)
+        assertTrue(reAdded.models.isNotEmpty())
+        assertEquals(listOf(BuiltinProviders.DEEPSEEK_ID), ProviderRepository.allProviders().map { it.id })
+    }
+
+    @Test
+    fun createFromTemplateSupportsApiKeyAndMultipleSubscriptionInstances() = runBlocking {
+        val chatGpt1 = ProviderRepository.createFromTemplate(ProviderAddTemplate.CHATGPT_SUBSCRIPTION)
+        val chatGpt2 = ProviderRepository.createFromTemplate(ProviderAddTemplate.CHATGPT_SUBSCRIPTION)
+        val grokSub = ProviderRepository.createFromTemplate(ProviderAddTemplate.GROK_SUBSCRIPTION)
+        val openAiApi = ProviderRepository.createFromTemplate(ProviderAddTemplate.OPENAI_API_KEY)
+        val claudeApi = ProviderRepository.createFromTemplate(ProviderAddTemplate.CLAUDE_API_KEY)
+        val geminiApi = ProviderRepository.createFromTemplate(ProviderAddTemplate.GEMINI_API_KEY)
+        val customApi = ProviderRepository.createFromTemplate(ProviderAddTemplate.CUSTOM_API_KEY, "中转站")
+
+        assertEquals("ChatGPT", chatGpt1.name)
+        assertEquals("ChatGPT 2", chatGpt2.name)
+        assertEquals(ProviderAuthModes.OPENAI_CHATGPT, chatGpt1.authMode)
+        assertEquals(ProviderAuthModes.OPENAI_CHATGPT, chatGpt2.authMode)
+        assertFalse(chatGpt1.isBuiltIn)
+        assertFalse(chatGpt2.isBuiltIn)
+
+        assertEquals("Grok", grokSub.name)
+        assertEquals(ProviderAuthModes.XAI_GROK, grokSub.authMode)
+
+        assertEquals("OpenAI", openAiApi.name)
+        assertEquals(ProviderAuthModes.API_KEY, openAiApi.authMode)
+        assertEquals("https://api.openai.com/v1", openAiApi.baseUrl)
+
+        assertEquals("Claude", claudeApi.name)
+        assertTrue(claudeApi is AnthropicProviderSetting)
+
+        assertEquals("Gemini", geminiApi.name)
+        assertEquals("中转站", customApi.name)
+        assertEquals("", customApi.baseUrl)
+
+        // 新建的任意实例均可独立删除，且 ensureBuiltInsMerged 不会把默认 15 个内置商塞回来
+        ProviderRepository.deleteProvider(chatGpt1.id)
+        ProviderRepository.ensureBuiltInsMerged()
+        assertNull(ProviderRepository.providerById(chatGpt1.id))
+        assertNotNull(ProviderRepository.providerById(chatGpt2.id))
+        assertEquals(6, ProviderRepository.allProviders().size)
     }
 }
 

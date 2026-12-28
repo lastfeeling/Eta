@@ -37,7 +37,7 @@ internal fun ProviderAccountControls(
     val account = state.account
     val loggedIn = account != null && !account.needsReauthentication
     val needsLogin = !loggedIn || !account.planEnabled
-    val brand = if (authMode == ProviderAuthModes.XAI_GROK) "Grok" else "Codex"
+    val brand = if (authMode == ProviderAuthModes.XAI_GROK) "Grok" else "ChatGPT"
     val title = account?.email ?: account?.displayName ?: stringResource(R.string.provider_i18n_account_title, brand)
     val summary = browserError ?: state.message ?: when (state.phase) {
         ProviderLoginPhase.Loading -> stringResource(R.string.provider_i18n_login_loading)

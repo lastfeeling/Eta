@@ -58,7 +58,9 @@ internal fun ProviderConnectionFields(
     val vertexLocationState = rememberDraftTextFieldState(draft.vertexLocation) { onDraftChange(draft.copy(vertexLocation = it)) }
     var apiKeyVisible by remember(provider.id) { mutableStateOf(false) }
     val oauth = ProviderAuthModes.isOAuth(draft.authMode)
-    val accountMode = providerAccountAuthMode(provider)
+    // 通过 RikkaHub 风格添加入口新建的提供商按创建时所选类型固定（API Key 或订阅账号），
+    // 仅历史遗留的内置 OpenAI / xAI 节点保留原地的认证方式切换兼容。
+    val accountMode = providerAccountAuthMode(provider).takeIf { provider.isBuiltIn }
     val protocolOptions = remember(provider.id, provider.isBuiltIn, isNew) {
         provider.allowedProtocols(isNew)
     }

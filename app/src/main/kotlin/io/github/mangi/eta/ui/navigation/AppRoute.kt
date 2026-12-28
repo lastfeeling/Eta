@@ -143,4 +143,11 @@ sealed interface AppRoute : NavKey {
 }
 
 @Serializable
-enum class NewProviderType { Custom, OpenAiCompatible, Anthropic, Gemini }
+enum class NewProviderType {
+    Custom,
+    OpenAiCompatible,
+    Anthropic,
+    Gemini,
+    ChatGptSubscription,
+    GrokSubscription,
+}

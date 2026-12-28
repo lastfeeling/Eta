@@ -245,6 +245,7 @@ internal object SettingsDataStore {
     private val SELECTED_PROVIDER_ID = stringPreferencesKey("selected_provider_id")
     private val SELECTED_MODEL_ID = stringPreferencesKey("selected_model_id")
     private val OFFICIAL_MODEL_CATALOG_REVISION = intPreferencesKey("official_model_catalog_revision")
+    private val BUILTIN_PROVIDERS_SEEDED = booleanPreferencesKey("builtin_providers_seeded")
     private val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
     private val STARTUP_CONVERSATION_MODE = stringPreferencesKey("startup_conversation_mode")
     private val LINUX_DISTRIBUTION = stringPreferencesKey("linux_distribution")
@@ -303,6 +304,25 @@ internal object SettingsDataStore {
         ensureInitialized()
         dataStore.edit { preferences ->
             preferences[OFFICIAL_MODEL_CATALOG_REVISION] = revision
+            if (revision == 0) {
+                preferences.remove(BUILTIN_PROVIDERS_SEEDED)
+            }
+        }
+    }
+
+    suspend fun builtinProvidersSeeded(): Boolean {
+        ensureInitialized()
+        return dataStore.data
+            .catch { cause ->
+                if (cause is IOException) emit(emptyPreferences()) else throw cause
+            }
+            .first()[BUILTIN_PROVIDERS_SEEDED] ?: false
+    }
+
+    suspend fun setBuiltinProvidersSeeded(seeded: Boolean) {
+        ensureInitialized()
+        dataStore.edit { preferences ->
+            preferences[BUILTIN_PROVIDERS_SEEDED] = seeded
         }
     }
 

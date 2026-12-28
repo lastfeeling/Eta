@@ -272,6 +272,7 @@ internal object EtaBackupRepository {
                         phase = "restore_settings"
                         SettingsDataStore.setSelection(document.selectedProviderId, document.selectedModelId)
                         SettingsDataStore.setOfficialModelCatalogRevision(document.catalogRevision)
+                        SettingsDataStore.setBuiltinProvidersSeeded(true)
                         ProviderRepository.ensureBuiltInsMerged()
                         ProviderRepository.repairSelection()
                     } catch (failure: Exception) {

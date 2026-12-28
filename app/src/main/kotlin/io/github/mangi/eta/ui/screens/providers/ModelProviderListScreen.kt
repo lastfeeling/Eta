@@ -72,12 +72,16 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.auth.ProviderAccountSummary
 import io.github.mangi.eta.agent.magpie.MagpieGatewayHost
 import io.github.mangi.eta.agent.magpie.MagpieRunState
+import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.provider.effectiveProtocol
 import io.github.mangi.eta.data.provider.hasModelProtocolOverrides
+import io.github.mangi.eta.data.repository.ProviderAddTemplate
+import io.github.mangi.eta.data.repository.ProviderCredentialRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.components.DialogActions
@@ -86,25 +90,30 @@ import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopBarActionButton
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.navigation.AppRoute
-import io.github.mangi.eta.ui.navigation.NewProviderType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.CollapseList
+import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.ExpandList
 import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import top.yukonga.miuix.kmp.icon.symbol.ListView
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.icon.symbol.Store
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -193,6 +202,9 @@ internal fun ModelProviderListScreen(
     val settleOffset = remember { Animatable(0f) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
     val latestOrderedProviders by rememberUpdatedState(orderedProviders)
+    var showAddSheet by remember { mutableStateOf(false) }
+    var showPresetSheet by remember { mutableStateOf(false) }
+    var accountSummaries by remember { mutableStateOf<Map<String, ProviderAccountSummary>>(emptyMap()) }
     var providerToDelete by remember { mutableStateOf<ProviderSetting?>(null) }
     var retainedProviderToDelete by remember { mutableStateOf<ProviderSetting?>(null) }
     if (providerToDelete != null) retainedProviderToDelete = providerToDelete
@@ -205,6 +217,22 @@ internal fun ModelProviderListScreen(
     LaunchedEffect(Unit) {
         RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
         MagpieGatewayHost.refresh(context)
+    }
+    LaunchedEffect(providers) {
+        val oauthProviders = providers.filter { ProviderAuthModes.isOAuth(it.authMode) }
+        accountSummaries = if (oauthProviders.isEmpty()) {
+            emptyMap()
+        } else {
+            withContext(Dispatchers.IO) {
+                buildMap {
+                    oauthProviders.forEach { provider ->
+                        runCatching { ProviderCredentialRepository.account(provider.id, provider.authMode) }
+                            .getOrNull()
+                            ?.let { put(provider.id, it) }
+                    }
+                }
+            }
+        }
     }
     LaunchedEffect(reordering) {
         if (reordering) {
@@ -372,6 +400,35 @@ internal fun ModelProviderListScreen(
             RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
         }
     }
+    val magpieShortcutSummary = when {
+        magpieSnapshot.runState == MagpieRunState.RUNNING_MANAGED ||
+            magpieSnapshot.runState == MagpieRunState.RUNNING_EXTERNAL ->
+            stringResource(R.string.magpie_provider_shortcut_summary_running)
+        magpieSnapshot.installed ->
+            stringResource(R.string.magpie_provider_shortcut_summary_stopped)
+        else ->
+            stringResource(R.string.magpie_provider_shortcut_summary_idle)
+    }
+    val customDefaultName = stringResource(R.string.provider_i18n_add_custom_default_name)
+    val onCreateFromTemplate: (ProviderAddTemplate) -> Unit = { template ->
+        showAddSheet = false
+        searchQuery = ""
+        scope.launch {
+            val defaultName = if (template == ProviderAddTemplate.CUSTOM_API_KEY) customDefaultName else null
+            val added = ProviderRepository.createFromTemplate(template, defaultName)
+            if (added.isEnabled) {
+                RuntimeConfigRepository.setSelectedProviderId(added.id)
+            }
+            RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
+            onNavigate(AppRoute.ModelProviderDetail(added.id))
+        }
+    }
+    val onAddPreset: (ProviderSetting) -> Unit = { preset ->
+        scope.launch {
+            ProviderRepository.addPresetProvider(preset.id)
+            RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
+        }
+    }
 
     ScaffoldPage(
         title = stringResource(R.string.ui_model_provider_e8c7f5),
@@ -380,6 +437,13 @@ internal fun ModelProviderListScreen(
         },
         listState = listState,
         actions = {
+            if (!reordering) {
+                TopBarActionButton(
+                    icon = MiuixIcons.Symbol.Store,
+                    contentDescription = stringResource(R.string.provider_i18n_preset_providers_title),
+                    onClick = { showPresetSheet = true },
+                )
+            }
             if (showReorderButton) {
                 TopBarActionButton(
                     icon = if (reordering) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Sort1,
@@ -387,6 +451,13 @@ internal fun ModelProviderListScreen(
                         if (reordering) R.string.provider_i18n_reorder_done else R.string.provider_i18n_reorder,
                     ),
                     onClick = { if (reordering) exitReorder() else enterReorder() },
+                )
+            }
+            if (!reordering) {
+                TopBarActionButton(
+                    icon = MiuixIcons.Symbol.Add,
+                    contentDescription = stringResource(R.string.provider_i18n_add_provider_title),
+                    onClick = { showAddSheet = true },
                 )
             }
         },
@@ -414,8 +485,8 @@ internal fun ModelProviderListScreen(
                     )
                     ProviderSection(title = stringResource(R.string.ui_add_new_provider_74df54)) {
                         ArrowPreference(
-                            title = stringResource(R.string.provider_i18n_add_custom),
-                            summary = stringResource(R.string.provider_i18n_add_custom_summary),
+                            title = stringResource(R.string.provider_i18n_add_provider_entry),
+                            summary = stringResource(R.string.provider_i18n_add_provider_entry_summary),
                             startAction = {
                                 Box(
                                     modifier = Modifier
@@ -431,7 +502,27 @@ internal fun ModelProviderListScreen(
                                     )
                                 }
                             },
-                            onClick = { onNavigate(AppRoute.ModelProviderNew(NewProviderType.Custom)) },
+                            onClick = { showAddSheet = true },
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.provider_i18n_preset_providers_title),
+                            summary = stringResource(R.string.provider_i18n_preset_providers_summary),
+                            startAction = {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .size(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Store),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = MiuixTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                            onClick = { showPresetSheet = true },
                         )
                         ArrowPreference(
                             title = stringResource(R.string.catalog_i18n_title),
@@ -453,15 +544,6 @@ internal fun ModelProviderListScreen(
                             },
                             onClick = { onNavigate(AppRoute.CommunityCatalog) },
                         )
-                        val magpieShortcutSummary = when {
-                            magpieSnapshot.runState == MagpieRunState.RUNNING_MANAGED ||
-                                magpieSnapshot.runState == MagpieRunState.RUNNING_EXTERNAL ->
-                                stringResource(R.string.magpie_provider_shortcut_summary_running)
-                            magpieSnapshot.installed ->
-                                stringResource(R.string.magpie_provider_shortcut_summary_stopped)
-                            else ->
-                                stringResource(R.string.magpie_provider_shortcut_summary_idle)
-                        }
                         ArrowPreference(
                             title = stringResource(R.string.magpie_provider_shortcut_title),
                             summary = magpieShortcutSummary,
@@ -492,9 +574,10 @@ internal fun ModelProviderListScreen(
                 ProviderSection(
                     title = pluralStringResource(R.plurals.provider_configured_count, 0, 0),
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
                             text = if (providers.isEmpty()) {
@@ -505,6 +588,13 @@ internal fun ModelProviderListScreen(
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
+                        if (providers.isEmpty()) {
+                            TextButton(
+                                text = stringResource(R.string.provider_i18n_add_provider_title),
+                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                                onClick = { showAddSheet = true },
+                            )
+                        }
                     }
                 }
             }
@@ -586,12 +676,13 @@ internal fun ModelProviderListScreen(
                         ProviderRow(
                             provider = provider,
                             displayName = displayNames[provider.id] ?: provider.name,
+                            accountSummary = accountSummaries[provider.id],
                             isSelected = provider.id == selectedProviderId,
                             reordering = reordering,
                             canMoveUp = index > 0,
                             canMoveDown = index < primaryProviders.lastIndex,
                             onOpen = { onNavigate(AppRoute.ModelProviderDetail(provider.id)) },
-                            onDelete = if (!provider.isBuiltIn) ({ providerToDelete = provider }) else null,
+                            onDelete = { providerToDelete = provider },
                             onSelect = { onSelectProvider(provider) },
                             onMoveUp = { stepMove(index, index - 1) },
                             onMoveDown = { stepMove(index, index + 1) },
@@ -669,12 +760,13 @@ internal fun ModelProviderListScreen(
                             ProviderRow(
                                 provider = provider,
                                 displayName = displayNames[provider.id] ?: provider.name,
+                                accountSummary = accountSummaries[provider.id],
                                 isSelected = provider.id == selectedProviderId,
                                 reordering = false,
                                 canMoveUp = false,
                                 canMoveDown = false,
                                 onOpen = { onNavigate(AppRoute.ModelProviderDetail(provider.id)) },
-                                onDelete = if (!provider.isBuiltIn) ({ providerToDelete = provider }) else null,
+                                onDelete = { providerToDelete = provider },
                                 onSelect = { onSelectProvider(provider) },
                                 onMoveUp = {},
                                 onMoveDown = {},
@@ -686,6 +778,36 @@ internal fun ModelProviderListScreen(
             }
         }
     }
+
+    AddProviderSheet(
+        show = showAddSheet,
+        magpieSummary = magpieShortcutSummary,
+        onDismissRequest = { showAddSheet = false },
+        onSelectTemplate = onCreateFromTemplate,
+        onOpenPresets = {
+            showAddSheet = false
+            showPresetSheet = true
+        },
+        onOpenCommunityCatalog = {
+            showAddSheet = false
+            onNavigate(AppRoute.CommunityCatalog)
+        },
+        onOpenLocalMagpie = {
+            showAddSheet = false
+            onNavigate(AppRoute.LocalMagpie)
+        },
+    )
+
+    PresetProvidersSheet(
+        show = showPresetSheet,
+        addedProviderIds = remember(providers) { providers.mapTo(mutableSetOf()) { it.id } },
+        onDismissRequest = { showPresetSheet = false },
+        onAddPreset = onAddPreset,
+        onOpenExistingPreset = { presetId ->
+            showPresetSheet = false
+            onNavigate(AppRoute.ModelProviderDetail(presetId))
+        },
+    )
 
     GlassDialog(
         show = providerToDelete != null,
@@ -765,6 +887,7 @@ private fun CollapsibleSectionHeader(
 private fun ProviderRow(
     provider: ProviderSetting,
     displayName: String,
+    accountSummary: ProviderAccountSummary?,
     isSelected: Boolean,
     reordering: Boolean,
     canMoveUp: Boolean,
@@ -777,12 +900,23 @@ private fun ProviderRow(
     dragHandleModifier: Modifier,
 ) {
     val opacity = if (provider.isEnabled) 1f else 0.6f
-    val protocolLabel = provider.effectiveProtocol().listLabel
+    val isSubscription = ProviderAuthModes.isOAuth(provider.authMode)
+    val modeLabel = when (provider.authMode) {
+        ProviderAuthModes.OPENAI_CHATGPT -> stringResource(R.string.provider_i18n_type_subscription, "ChatGPT")
+        ProviderAuthModes.XAI_GROK -> stringResource(R.string.provider_i18n_type_subscription, "Grok")
+        else -> provider.effectiveProtocol().listLabel
+    }
+    val secondaryLine = if (isSubscription) {
+        val signedInIdentity = (accountSummary?.email ?: accountSummary?.displayName)
+            ?.takeIf { !accountSummary!!.needsReauthentication }
+        signedInIdentity ?: stringResource(R.string.provider_i18n_subscription_not_signed_in)
+    } else {
+        provider.baseUrl.ifBlank { stringResource(R.string.provider_i18n_base_url_unset) }
+    }
     val fullSubtitle = listOfNotNull(
-        protocolLabel,
+        modeLabel,
         stringResource(R.string.provider_i18n_multi_protocol).takeIf { provider.hasModelProtocolOverrides() },
         pluralStringResource(R.plurals.provider_models_count, provider.models.size, provider.models.size),
-        stringResource(R.string.ui_built_in_09ceea).takeIf { provider.isBuiltIn },
         stringResource(R.string.ui_disabled_0fe5a9).takeIf { !provider.isEnabled },
     ).joinToString(" · ")
     val dragDescription = stringResource(R.string.provider_i18n_drag_handle)
@@ -849,11 +983,23 @@ private fun ProviderRow(
                         }
                     }
                 } else {
-                    Checkbox(
-                        state = ToggleableState(isSelected),
-                        onClick = if (provider.isEnabled) onSelect else null,
-                        enabled = provider.isEnabled,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onDelete != null) {
+                            IconButton(onClick = onDelete) {
+                                Icon(
+                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                                    contentDescription = stringResource(R.string.ui_remove_provider_9f848f),
+                                    modifier = Modifier.size(19.dp),
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                )
+                            }
+                        }
+                        Checkbox(
+                            state = ToggleableState(isSelected),
+                            onClick = if (provider.isEnabled) onSelect else null,
+                            enabled = provider.isEnabled,
+                        )
+                    }
                 }
             }
         },
@@ -870,6 +1016,10 @@ private fun ProviderRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
+            if (!reordering && isSubscription) {
+                Spacer(modifier = Modifier.width(6.dp))
+                TagChip(text = stringResource(R.string.provider_i18n_subscription_badge))
+            }
             AnimatedVisibility(
                 visible = !reordering && isSelected,
                 enter = expandHorizontally(reorderMotion()) + fadeIn(reorderFade(delayMillis = 40)),
@@ -887,7 +1037,7 @@ private fun ProviderRow(
             exit = shrinkVertically(reorderMotion(), shrinkTowards = Alignment.Top) + fadeOut(reorderFade()),
         ) {
             Text(
-                text = provider.baseUrl,
+                text = secondaryLine,
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 maxLines = 1,
@@ -896,7 +1046,7 @@ private fun ProviderRow(
             )
         }
         Text(
-            text = if (reordering) protocolLabel else fullSubtitle,
+            text = if (reordering) modeLabel else fullSubtitle,
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             maxLines = 1,

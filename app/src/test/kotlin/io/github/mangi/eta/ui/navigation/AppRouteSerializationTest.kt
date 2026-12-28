@@ -66,6 +66,8 @@ class AppRouteSerializationTest {
             AppRoute.ModelProviderNew(NewProviderType.OpenAiCompatible),
             AppRoute.ModelProviderNew(NewProviderType.Anthropic),
             AppRoute.ModelProviderNew(NewProviderType.Gemini),
+            AppRoute.ModelProviderNew(NewProviderType.ChatGptSubscription),
+            AppRoute.ModelProviderNew(NewProviderType.GrokSubscription),
             AppRoute.ModelEditor("provider"),
             AppRoute.ModelEditor("provider", "model-1"),
         )

@@ -49,6 +49,7 @@ import io.github.mangi.eta.data.model.withId
 import io.github.mangi.eta.data.model.withModels
 import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
+import io.github.mangi.eta.data.repository.ProviderAddTemplate
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
@@ -120,6 +121,14 @@ internal fun ModelProviderDetailScreen(
                 name = "",
                 endpointMode = GeminiEndpointMode.AI_STUDIO,
                 baseUrl = "",
+            )
+            NewProviderType.ChatGptSubscription -> ProviderAddTemplate.CHATGPT_SUBSCRIPTION.createProvider(
+                id = "",
+                name = "ChatGPT",
+            )
+            NewProviderType.GrokSubscription -> ProviderAddTemplate.GROK_SUBSCRIPTION.createProvider(
+                id = "",
+                name = "Grok",
             )
             null -> null
         }
@@ -294,6 +303,7 @@ private fun ProviderConfigTab(
     var showResetDialog by remember { mutableStateOf(false) }
     var isWorking by remember { mutableStateOf(false) }
     var creationCommitted by remember { mutableStateOf(false) }
+    var pendingAutoLogin by remember { mutableStateOf(false) }
     var loginInProgress by rememberSaveable(provider.id) { mutableStateOf(false) }
     var pendingInterruption by remember(provider.id) { mutableStateOf(loginInProgress) }
     val loginStore = remember(provider.id, scope) { ProviderLoginStore(provider.id, scope) }
@@ -308,6 +318,12 @@ private fun ProviderConfigTab(
     LaunchedEffect(loginStore, draft.authMode, provider.authMode) {
         loginStore.load(draft.authMode, interrupted = pendingInterruption)
         pendingInterruption = false
+    }
+    LaunchedEffect(loginStore, isNew, pendingAutoLogin) {
+        if (!isNew && provider.id.isNotBlank() && pendingAutoLogin) {
+            pendingAutoLogin = false
+            loginStore.login(draft.toProvider(provider))
+        }
     }
     LaunchedEffect(loginState.phase) {
         loginInProgress = loginState.phase == ProviderLoginPhase.Saving || loginState.phase == ProviderLoginPhase.Authorizing
@@ -428,6 +444,31 @@ private fun ProviderConfigTab(
                         val validationError = validateProviderDraft(context, draft)
                         if (validationError != null) {
                             status = context.getString(R.string.provider_error, validationError)
+                        } else if (isNew) {
+                            scope.launch {
+                                isWorking = true
+                                try {
+                                    val added = ProviderRepository.addProvider(
+                                        draft.toProvider(provider).withId(ProviderRepository.newId()),
+                                    )
+                                    if (added.isEnabled) {
+                                        RuntimeConfigRepository.setSelectedProviderId(added.id)
+                                    }
+                                    RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
+                                    creationCommitted = true
+                                    pendingAutoLogin = true
+                                    onCreated(added.id)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (throwable: Throwable) {
+                                    status = context.getString(
+                                        R.string.provider_error,
+                                        throwable.message ?: context.getString(R.string.provider_save_failed),
+                                    )
+                                } finally {
+                                    isWorking = false
+                                }
+                            }
                         } else {
                             loginStore.login(draft.toProvider(provider))
                         }
@@ -488,13 +529,9 @@ private fun ProviderConfigTab(
                     else -> R.string.page_save_configuration_817af1
                 },
             )
-            val removeText = stringResource(
-                if (provider.isBuiltIn) {
-                    R.string.page_reset_built_in_configuration_35b6ec
-                } else {
-                    R.string.page_remove_provider_9f848f
-                },
-            )
+            val hasBuiltInPreset = remember(provider.id) { BuiltinProviders.providerById(provider.id) != null }
+            val resetText = stringResource(R.string.page_reset_built_in_configuration_35b6ec)
+            val removeText = stringResource(R.string.page_remove_provider_9f848f)
             val failPrefix = stringResource(R.string.page_fail_3e3c80)
             Column(
                 modifier = Modifier
@@ -511,6 +548,15 @@ private fun ProviderConfigTab(
                     onClick = onSaveOrCreate,
                 )
                 if (!isNew) {
+                    if (hasBuiltInPreset) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        TextButton(
+                            text = resetText,
+                            enabled = !isWorking && !loginState.isBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { showResetDialog = true },
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     TextButton(
                         text = removeText,
@@ -519,9 +565,7 @@ private fun ProviderConfigTab(
                         colors = ButtonDefaults.textButtonColors(
                             textColor = MiuixTheme.colorScheme.error,
                         ),
-                        onClick = {
-                            if (provider.isBuiltIn) showResetDialog = true else showDeleteDialog = true
-                        },
+                        onClick = { showDeleteDialog = true },
                     )
                 }
                 status?.let { message ->
