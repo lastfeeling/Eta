@@ -2,16 +2,20 @@ package io.github.mangi.eta.ui.state
 
 import android.Manifest
 import android.app.AlarmManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.net.Uri
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.accessibility.AccessibilitySelfHealer
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
@@ -22,6 +26,7 @@ import io.github.mangi.eta.ui.model.PermissionStatusUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +46,40 @@ internal class PermissionHealthStore(
         scope.launch {
             RootAccess.state.collectLatest { refreshPermissionHealth() }
         }
+        scope.launch {
+            AgentAccessibilityService.connectedState.collectLatest { refreshPermissionHealth() }
+        }
+        scope.launch {
+            val resolver = appContext.contentResolver
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    refreshPermissionHealth()
+                }
+
+                override fun onChange(selfChange: Boolean, uri: Uri?) {
+                    refreshPermissionHealth()
+                }
+            }
+            val registered = runCatching {
+                resolver.registerContentObserver(
+                    Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+                    false,
+                    observer,
+                )
+                resolver.registerContentObserver(
+                    Settings.Secure.getUriFor(Settings.Secure.ACCESSIBILITY_ENABLED),
+                    false,
+                    observer,
+                )
+                true
+            }.getOrDefault(false)
+            if (!registered) return@launch
+            try {
+                awaitCancellation()
+            } finally {
+                runCatching { resolver.unregisterContentObserver(observer) }.getOrNull()
+            }
+        }
     }
 
     private var permissionRefreshJob: Job? = null
@@ -55,10 +94,11 @@ internal class PermissionHealthStore(
 }
 
 private fun buildPermissionHealthState(context: Context): PermissionHealthUiState {
+    AccessibilitySelfHealer.ensureRestoredBlocking(context, "permission_health_refresh")
     val backgroundRunningEnabled = isIgnoringBatteryOptimizations(context)
     val overlayEnabled = Settings.canDrawOverlays(context)
     val appListEnabled = hasAppListAccess(context)
-    val accessibilityEnabled = isAgentAccessibilityEnabled(context) || AgentAccessibilityService.isAvailable()
+    val accessibilityEnabled = AccessibilitySelfHealer.isServiceActiveOrConfigured(context)
     val rootEnabled = RootAccess.isGranted
     val notificationsEnabled = context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
     val exactAlarmEnabled = runCatching {
@@ -206,18 +246,6 @@ private fun buildPermissionHealthState(context: Context): PermissionHealthUiStat
             ),
         )
     )
-}
-
-private fun isAgentAccessibilityEnabled(context: Context): Boolean {
-    val expected = ComponentName(
-        context,
-        AgentAccessibilityService::class.java,
-    ).flattenToString()
-    val enabledServices = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-    ).orEmpty()
-    return enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
 }
 
 private fun isIgnoringBatteryOptimizations(context: Context): Boolean {

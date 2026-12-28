@@ -1,6 +1,7 @@
 package io.github.mangi.eta
 
 import android.content.Context
+import io.github.mangi.eta.agent.accessibility.AccessibilitySelfHealer
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.mind.MindPulseCoordinator
 import io.github.mangi.eta.agent.skill.SkillRuntime
@@ -48,6 +49,7 @@ internal class AppContainer(
     fun initialize() {
         TerminalRuntime.initialize(appContext)
         RootAccess.initialize(appContext)
+        AccessibilitySelfHealer.tryImmediateInProcessRestore(appContext, "app_container_init")
         SettingsDataStore.init(appContext)
 
         val predictiveBackEnabled = runBlocking(Dispatchers.IO) {
@@ -67,6 +69,9 @@ internal class AppContainer(
         applicationScope.launch {
             // 先等 Root 探测结果：启动时与探测抢跑会把无法确认的 root 任务当作运行中。
             RootAccess.awaitOrRetryIfPreviouslyGranted(appContext)
+            runCatching {
+                AccessibilitySelfHealer.ensureRestoredBlocking(appContext, "app_background_warmup")
+            }.getOrDefault(false)
             TerminalRuntime.backgroundJobs(appContext).resume()
         }
         applicationScope.launch {

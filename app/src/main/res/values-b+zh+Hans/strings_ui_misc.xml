@@ -316,4 +316,6 @@
   <string name="chat_sources_sheet_title">参考来源 (%1$d)</string>
   <string name="chat_sources_open_desc">在浏览器中打开</string>
   <string name="chat_sources_open_failed">无法打开该链接</string>
+  <string name="accessibility_auto_enabled_toast">已自动开启无障碍服务并启用后台掉线自动恢复</string>
+  <string name="accessibility_keep_alive_unavailable_hint">自动恢复需授予 Root、通过 ADB/Shizuku 授予 WRITE_SECURE_SETTINGS 或启用 LSPosed system 作用域；免 Root 设备请在多任务界面锁定 Eta</string>
 </resources>

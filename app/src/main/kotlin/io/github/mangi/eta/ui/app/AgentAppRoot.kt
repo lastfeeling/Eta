@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.accessibility.AccessibilitySelfHealer
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
@@ -853,8 +854,35 @@ fun AgentAppRoot(
                                 }
                                 "notification_policy" -> context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
                                 "accessibility" -> {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    if (
+                                        !AccessibilitySelfHealer.isServiceActiveOrConfigured(context) &&
+                                        AccessibilitySelfHealer.canDirectEnable(context)
+                                    ) {
+                                        uiScope.launch {
+                                            val enabled = withContext(Dispatchers.IO) {
+                                                AccessibilitySelfHealer.ensureRestoredBlocking(
+                                                    context = context,
+                                                    reason = "permission_health_one_tap",
+                                                    forceEnable = true,
+                                                )
+                                            }
+                                            permissionHealth.refreshPermissionHealth()
+                                            if (enabled) {
+                                                Toast.makeText(
+                                                    context.applicationContext,
+                                                    context.getString(R.string.accessibility_auto_enabled_toast),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            } else {
+                                                runCatching {
+                                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                        }
                                     }
                                 }
                                 "overlay" -> {
@@ -881,8 +909,17 @@ fun AgentAppRoot(
                                             }
                                         }
                                     } else {
-                                        runCatching {
-                                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                        val requested = startActivityIfAvailable(
+                                            context,
+                                            Intent(
+                                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                                Uri.parse("package:${context.packageName}"),
+                                            ),
+                                        )
+                                        if (!requested) {
+                                            runCatching {
+                                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                            }
                                         }
                                     }
                                 }

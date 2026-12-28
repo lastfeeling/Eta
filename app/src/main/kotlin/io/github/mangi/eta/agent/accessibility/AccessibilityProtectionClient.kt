@@ -6,80 +6,179 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
+import io.github.mangi.eta.EtaApp
+import io.github.mangi.eta.agent.device.RootAccess
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * App 侧只表达保护开关与恢复请求；Secure Settings 始终由 system_server 后端维护。
+ * 无障碍保持与恢复客户端：同时协同应用侧（WRITE_SECURE_SETTINGS / Root）与 system_server 后端（LSPosed）。
  */
 internal object AccessibilityProtectionClient {
-    private const val PREFERENCES_NAME = "accessibility_protection"
-    private const val PREFERENCE_ENABLED = "enabled"
     private const val CONTROL_TIMEOUT_MS = 2_000L
+    private const val ROOT_REQUEST_TIMEOUT_MS = 15_000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun isEnabled(context: Context): Boolean {
-        val appContext = context.applicationContext
-        val fallback = appContext
-            .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-            .getBoolean(
-                PREFERENCE_ENABLED,
-                AccessibilityProtectionProtocol.DEFAULT_ENABLED,
-            )
-        return try {
-            Settings.Global.getInt(
-                appContext.contentResolver,
-                AccessibilityProtectionProtocol.SETTING_NAME,
-                if (fallback) 1 else 0,
-            ) == 1
-        } catch (_: RuntimeException) {
-            fallback
-        }
-    }
+    fun isEnabled(context: Context): Boolean =
+        AccessibilitySelfHealer.isKeepAliveEnabled(context)
 
     fun setEnabled(
         context: Context,
         enabled: Boolean,
         onResult: (ControlResult) -> Unit,
     ) {
-        sendRequest(
-            context = context.applicationContext,
-            action = AccessibilityProtectionProtocol.ACTION_SET,
-            enabled = enabled,
-            scheduler = mainHandler,
-        ) { result ->
-            if (result.status == ControlStatus.APPLIED) {
-                context.applicationContext
-                    .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(PREFERENCE_ENABLED, result.enabled)
-                    .apply()
-            }
-            onResult(result)
+        val appContext = context.applicationContext
+        ioScope.launch {
+            val result = applySetEnabledBlocking(appContext, enabled)
+            mainHandler.post { onResult(result) }
         }
+    }
+
+    private suspend fun applySetEnabledBlocking(
+        appContext: Context,
+        enabled: Boolean,
+    ): ControlResult {
+        if (!enabled) {
+            AccessibilitySelfHealer.setKeepAlivePreference(
+                context = appContext,
+                enabled = false,
+                userAuthorized = false,
+            )
+            AccessibilitySelfHealer.syncGlobalSettingBestEffort(appContext, enabled = false)
+            return ControlResult(status = ControlStatus.APPLIED, enabled = false)
+        }
+
+        // 若设备存在 su 且尚未授权，用户主动开启“强制保持无障碍”时触发一次显式 Root 授权
+        if (
+            !AccessibilitySelfHealer.hasWriteSecureSettings(appContext) &&
+            !RootAccess.isGranted &&
+            RootAccess.state.value.suPresent
+        ) {
+            withTimeoutOrNull(ROOT_REQUEST_TIMEOUT_MS) {
+                RootAccess.request(appContext).join()
+            }
+        }
+
+        if (RootAccess.isGranted && !AccessibilitySelfHealer.hasWriteSecureSettings(appContext)) {
+            AccessibilitySelfHealer.ensureWriteSecureSettingsViaRoot(appContext)
+        }
+
+        // 1. 优先使用 WRITE_SECURE_SETTINGS 或 Root 直接写入并持久保护
+        if (AccessibilitySelfHealer.canDirectEnable(appContext)) {
+            AccessibilitySelfHealer.setKeepAlivePreference(
+                context = appContext,
+                enabled = true,
+                userAuthorized = true,
+            )
+            AccessibilitySelfHealer.ensureRestoredBlocking(
+                context = appContext,
+                reason = "user_toggle_on",
+                forceEnable = true,
+            )
+            AccessibilitySelfHealer.syncGlobalSettingBestEffort(appContext, enabled = true)
+            return ControlResult(status = ControlStatus.APPLIED, enabled = true)
+        }
+
+        // 2. 回退到 LSPosed system_server 控制通道
+        val systemResult = sendSystemRequestBlocking(
+            context = appContext,
+            action = AccessibilityProtectionProtocol.ACTION_SET,
+            enabled = true,
+        )
+        if (systemResult.status == ControlStatus.APPLIED) {
+            AccessibilitySelfHealer.setKeepAlivePreference(
+                context = appContext,
+                enabled = systemResult.enabled,
+                userAuthorized = systemResult.enabled,
+            )
+        }
+        return systemResult
     }
 
     fun requestRecoveryBlocking(context: Context): ControlStatus {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             return ControlStatus.UNAVAILABLE
         }
-        val latch = CountDownLatch(1)
-        var status = ControlStatus.UNAVAILABLE
-        sendRequest(
-            context = context.applicationContext,
+        val appContext = context.applicationContext
+        if (AccessibilitySelfHealer.ensureRestoredBlocking(appContext, "runtime_recovery")) {
+            return ControlStatus.APPLIED
+        }
+        return sendSystemRequestBlocking(
+            context = appContext,
             action = AccessibilityProtectionProtocol.ACTION_RECOVER,
             enabled = true,
+        ).status
+    }
+
+    internal fun requestSystemBackendEnableOrRecoverBlocking(context: Context): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper() || EtaApp.serviceInstance == null) {
+            return false
+        }
+        val appContext = context.applicationContext
+        val setResult = sendSystemRequestBlocking(
+            context = appContext,
+            action = AccessibilityProtectionProtocol.ACTION_SET,
+            enabled = true,
+        )
+        if (setResult.status == ControlStatus.APPLIED) {
+            sendSystemRequestBlocking(
+                context = appContext,
+                action = AccessibilityProtectionProtocol.ACTION_RECOVER,
+                enabled = true,
+            )
+            return true
+        }
+        val recoverResult = sendSystemRequestBlocking(
+            context = appContext,
+            action = AccessibilityProtectionProtocol.ACTION_RECOVER,
+            enabled = true,
+        )
+        return recoverResult.status == ControlStatus.APPLIED
+    }
+
+    internal fun sendSystemSetAsyncBestEffort(context: Context, enabled: Boolean) {
+        sendRequest(
+            context = context.applicationContext,
+            action = AccessibilityProtectionProtocol.ACTION_SET,
+            enabled = enabled,
+            scheduler = mainHandler,
+        ) { /* best-effort sync */ }
+    }
+
+    private fun sendSystemRequestBlocking(
+        context: Context,
+        action: String,
+        enabled: Boolean,
+    ): ControlResult {
+        val latch = CountDownLatch(1)
+        var captured = ControlResult(
+            status = ControlStatus.UNAVAILABLE,
+            enabled = isEnabled(context),
+        )
+        sendRequest(
+            context = context.applicationContext,
+            action = action,
+            enabled = enabled,
             scheduler = mainHandler,
         ) { result ->
-            status = result.status
+            captured = result
             latch.countDown()
         }
         val completed = runCatching {
             latch.await(CONTROL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         }.getOrDefault(false)
-        return if (completed) status else ControlStatus.UNAVAILABLE
+        return if (completed) {
+            captured
+        } else {
+            ControlResult(status = ControlStatus.UNAVAILABLE, enabled = isEnabled(context))
+        }
     }
 
     private fun sendRequest(

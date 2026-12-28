@@ -41,6 +41,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
 class AgentAccessibilityService : AccessibilityService() {
@@ -78,6 +81,8 @@ class AgentAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         serviceToken = SERVICE_TOKENS.incrementAndGet()
         instance = this
+        mutableConnectedState.value = true
+        AccessibilitySelfHealer.onAccessibilityObservedEnabled(applicationContext)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -93,7 +98,10 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     private fun clearCurrentInstance() {
-        if (instance === this) instance = null
+        if (instance === this) {
+            instance = null
+            mutableConnectedState.value = false
+        }
         serviceToken = SERVICE_TOKENS.incrementAndGet()
         scrollEventObservationGate.clear()
         windowContentGenerations.clear()
@@ -1939,6 +1947,9 @@ class AgentAccessibilityService : AccessibilityService() {
 
         @Volatile
         private var instance: AgentAccessibilityService? = null
+
+        private val mutableConnectedState = MutableStateFlow(false)
+        internal val connectedState: StateFlow<Boolean> = mutableConnectedState.asStateFlow()
 
         fun current(): AgentAccessibilityService? = instance
 

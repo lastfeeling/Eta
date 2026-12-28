@@ -1,6 +1,5 @@
 package io.github.mangi.eta.ui.screens.settings
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -26,6 +25,7 @@ import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
+import io.github.mangi.eta.agent.accessibility.AccessibilitySelfHealer
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.voice.AssistantControlClient
 import io.github.mangi.eta.agent.voice.AssistantRoleHelper
@@ -300,6 +300,7 @@ private fun SettingsPageContent(
                         ?.size
                         ?: 0
                 }.getOrDefault(0)
+                AccessibilitySelfHealer.ensureRestoredBlocking(context, "settings_refresh")
                 SettingsSystemStatus(
                     accessibilityGranted = isAgentAccessibilityEnabled(context),
                     accessibilityProtectionEnabled = AccessibilityProtectionClient.isEnabled(context),
@@ -410,7 +411,7 @@ private fun SettingsPageContent(
                 val failureMessage = when (result.status) {
                     AccessibilityProtectionClient.ControlStatus.APPLIED -> null
                     AccessibilityProtectionClient.ControlStatus.UNAVAILABLE ->
-                        context.getString(R.string.accessibility_protection_unavailable)
+                        context.getString(R.string.accessibility_keep_alive_unavailable_hint)
                     AccessibilityProtectionClient.ControlStatus.REJECTED ->
                         context.getString(R.string.accessibility_protection_rejected)
                 }
@@ -418,7 +419,7 @@ private fun SettingsPageContent(
                     Toast.makeText(
                         context.applicationContext,
                         failureMessage,
-                        Toast.LENGTH_SHORT,
+                        Toast.LENGTH_LONG,
                     ).show()
                 }
             }
@@ -722,22 +723,45 @@ private fun SettingsPageContent(
                         )
                     },
                     onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
-                            )
+                        val alreadyEnabled = accessibilityGranted || AgentAccessibilityService.isAvailable()
+                        if (!alreadyEnabled && AccessibilitySelfHealer.canDirectEnable(context)) {
+                            coroutineScope.launch {
+                                val enabled = withContext(Dispatchers.IO) {
+                                    AccessibilitySelfHealer.ensureRestoredBlocking(
+                                        context = context,
+                                        reason = "settings_accessibility_click",
+                                        forceEnable = true,
+                                    )
+                                }
+                                refreshSystemStatuses()
+                                if (enabled) {
+                                    Toast.makeText(
+                                        context.applicationContext,
+                                        context.getString(R.string.accessibility_auto_enabled_toast),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    }
+                                }
+                            }
+                        } else {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                                )
+                            }
                         }
                     },
                 )
-                if (prefs != null || hasConnectedFramework) {
-                    SwitchPreference(
-                        title = stringResource(R.string.ui_enforce_accessibility_55e838),
-                        summary = stringResource(R.string.settings_enforce_accessibility_summary),
-                        checked = accessibilityProtectionEnabled,
-                        onCheckedChange = onAccessibilityProtectionToggle,
-                        enabled = prefs != null && !accessibilityProtectionPending,
-                    )
-                }
+                SwitchPreference(
+                    title = stringResource(R.string.ui_enforce_accessibility_55e838),
+                    summary = stringResource(R.string.settings_enforce_accessibility_summary),
+                    checked = accessibilityProtectionEnabled,
+                    onCheckedChange = onAccessibilityProtectionToggle,
+                    enabled = !accessibilityProtectionPending,
+                )
                 ArrowPreference(
                     title = stringResource(R.string.capability_enhancements),
                     onClick = { onNavigate(AppRoute.SystemEnhance) },
@@ -857,17 +881,8 @@ private fun PowerAssistantTarget.displayName(): String =
         PowerAssistantTarget.ETA -> "Eta"
     }
 
-private fun isAgentAccessibilityEnabled(context: Context): Boolean {
-    val expected = ComponentName(
-        context,
-        AgentAccessibilityService::class.java,
-    ).flattenToString()
-    val enabledServices = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-    ).orEmpty()
-    return enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
-}
+private fun isAgentAccessibilityEnabled(context: Context): Boolean =
+    AccessibilitySelfHealer.isServiceActiveOrConfigured(context)
 
 internal fun AppRoute?.matchesSettingsEntry(entry: AppRoute): Boolean =
     this?.settingsMasterEntry() == entry

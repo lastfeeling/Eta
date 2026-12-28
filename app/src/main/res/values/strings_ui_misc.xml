@@ -327,4 +327,6 @@
   <string name="chat_sources_sheet_title">Sources (%1$d)</string>
   <string name="chat_sources_open_desc">Open in browser</string>
   <string name="chat_sources_open_failed">Unable to open link</string>
+  <string name="accessibility_auto_enabled_toast">Accessibility service enabled automatically</string>
+  <string name="accessibility_keep_alive_unavailable_hint">Auto-recovery requires Root, granting WRITE_SECURE_SETTINGS via ADB/Shizuku, or LSPosed system scope; on rootless devices, lock Eta in Recents</string>
 </resources>
