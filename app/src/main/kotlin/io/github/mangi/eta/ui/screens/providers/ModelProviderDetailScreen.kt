@@ -66,7 +66,9 @@ import io.github.mangi.eta.ui.navigation.AppRoute
 import io.github.mangi.eta.ui.navigation.NewProviderType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -96,7 +98,8 @@ internal fun ModelProviderDetailScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val providers by ProviderRepository.providersFlow().collectAsStateWithLifecycle(initialValue = emptyList())
+    val initialProviders = remember { ProviderRepository.cachedProviders() }
+    val providers by ProviderRepository.providersFlow().collectAsStateWithLifecycle(initialValue = initialProviders)
     var createdId by remember { mutableStateOf<String?>(null) }
     val effectiveId = providerId ?: createdId
     val provider = remember(providers, effectiveId) {
@@ -135,7 +138,11 @@ internal fun ModelProviderDetailScreen(
     }
 
     LaunchedEffect(Unit) {
-        RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
+        withContext(Dispatchers.IO) {
+            if (ProviderRepository.cachedProviders().isEmpty()) {
+                RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
+            }
+        }
     }
 
     if (provider == null && draft == null) {
@@ -212,7 +219,7 @@ internal fun ModelProviderDetailScreen(
                         currentTab = index
                         scope.launch { pagerState.springAnimateToPage(index) }
                     },
-                    backdrop = backdrop ?: fallbackBackdrop,
+                    backdrop = if (contentUnderTopBar && backdrop != null) backdrop else fallbackBackdrop,
                     surfaceAlpha = if (backdrop != null && contentUnderTopBar) 1f else 0f,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -247,7 +254,7 @@ internal fun ModelProviderDetailScreen(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
                     userScrollEnabled = false,
-                    beyondViewportPageCount = 1,
+                    beyondViewportPageCount = 0,
                     key = { it },
                 ) { page ->
                     when (page) {

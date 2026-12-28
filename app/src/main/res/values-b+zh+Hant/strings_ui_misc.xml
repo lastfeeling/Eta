@@ -82,7 +82,6 @@
   <string name="provider_i18n_add_provider_entry_summary">選擇 API Key 介面接入，或直接登入 ChatGPT / Grok 訂閱帳號</string>
   <string name="provider_i18n_add_group_subscription">帳號訂閱登入（OAuth）</string>
   <string name="provider_i18n_add_group_api_key">API Key 接入</string>
-  <string name="provider_i18n_add_group_more">預設與目錄</string>
   <string name="provider_i18n_subscription_badge">訂閱</string>
   <string name="provider_i18n_type_subscription">%1$s (訂閱)</string>
   <string name="provider_i18n_subscription_not_signed_in">尚未登入帳號 · 點擊進入登入</string>
@@ -94,10 +93,6 @@
   <string name="provider_i18n_add_claude_api_summary">Anthropic Messages 官方介面或 Claude 相容中轉</string>
   <string name="provider_i18n_add_custom_api_title">自訂相容介面</string>
   <string name="provider_i18n_add_custom_default_name">自訂供應商</string>
-  <string name="provider_i18n_preset_providers_title">預設供應商</string>
-  <string name="provider_i18n_preset_providers_summary">一鍵新增 DeepSeek、矽基流動、OpenRouter、阿里百煉等預置設定</string>
-  <string name="provider_i18n_preset_added">已新增</string>
-  <string name="provider_i18n_preset_add_action">新增</string>
   <string name="provider_i18n_api_protocol">API 協定</string>
   <string name="provider_i18n_protocol_responses_summary">主流標準協定</string>
   <string name="provider_i18n_protocol_messages_summary">主流標準協定</string>

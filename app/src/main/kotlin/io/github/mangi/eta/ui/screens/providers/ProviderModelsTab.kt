@@ -243,7 +243,7 @@ internal fun ProviderModelsTab(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .captureGlassBackdrop(tabBackdrop)
+                .captureGlassBackdrop(if (selectionMode) tabBackdrop else null)
                 .scrollEndHaptic()
                 .overScrollVertical(onOffsetChanged = onOverscrollChanged)
                 .then(if (nestedScrollConnection != null) Modifier.nestedScroll(nestedScrollConnection) else Modifier),

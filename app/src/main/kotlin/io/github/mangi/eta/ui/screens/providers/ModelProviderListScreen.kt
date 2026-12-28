@@ -9,12 +9,9 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -49,8 +46,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -90,8 +89,10 @@ import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopBarActionButton
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.navigation.AppRoute
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -113,7 +114,6 @@ import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import top.yukonga.miuix.kmp.icon.symbol.ListView
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
-import top.yukonga.miuix.kmp.icon.symbol.Store
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -185,11 +185,15 @@ internal fun ModelProviderListScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val providers by ProviderRepository.providersFlow().collectAsStateWithLifecycle(initialValue = emptyList())
-    val selectedProviderId by RuntimeConfigRepository.selectedProviderIdFlow().collectAsStateWithLifecycle(initialValue = null)
+    val initialProviders = remember { ProviderRepository.cachedProviders() }
+    val initialSelectedProviderId = remember { RuntimeConfigRepository.cachedSelectedProviderId() }
+    val providers by ProviderRepository.providersFlow().collectAsStateWithLifecycle(initialValue = initialProviders)
+    val selectedProviderId by RuntimeConfigRepository.selectedProviderIdFlow()
+        .collectAsStateWithLifecycle(initialValue = initialSelectedProviderId)
     val magpieSnapshot by MagpieGatewayHost.snapshot.collectAsStateWithLifecycle()
     var searchQuery by remember { mutableStateOf("") }
     var showDisabled by rememberSaveable { mutableStateOf(false) }
@@ -203,7 +207,7 @@ internal fun ModelProviderListScreen(
     var settleJob by remember { mutableStateOf<Job?>(null) }
     val latestOrderedProviders by rememberUpdatedState(orderedProviders)
     var showAddSheet by remember { mutableStateOf(false) }
-    var showPresetSheet by remember { mutableStateOf(false) }
+    var pendingCreatedNavigation by remember { mutableStateOf<Deferred<String>?>(null) }
     var accountSummaries by remember { mutableStateOf<Map<String, ProviderAccountSummary>>(emptyMap()) }
     var providerToDelete by remember { mutableStateOf<ProviderSetting?>(null) }
     var retainedProviderToDelete by remember { mutableStateOf<ProviderSetting?>(null) }
@@ -215,20 +219,26 @@ internal fun ModelProviderListScreen(
     val disabledExpanded = showDisabled || enabledProviders.isEmpty()
 
     LaunchedEffect(Unit) {
-        RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
-        MagpieGatewayHost.refresh(context)
+        withContext(Dispatchers.IO) {
+            if (ProviderRepository.cachedProviders().isEmpty()) {
+                RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
+            }
+            MagpieGatewayHost.refresh(context)
+        }
     }
-    LaunchedEffect(providers) {
-        val oauthProviders = providers.filter { ProviderAuthModes.isOAuth(it.authMode) }
-        accountSummaries = if (oauthProviders.isEmpty()) {
+    val oauthBindings = remember(providers) {
+        providers.filter { ProviderAuthModes.isOAuth(it.authMode) }.map { it.id to it.authMode }
+    }
+    LaunchedEffect(oauthBindings) {
+        accountSummaries = if (oauthBindings.isEmpty()) {
             emptyMap()
         } else {
             withContext(Dispatchers.IO) {
                 buildMap {
-                    oauthProviders.forEach { provider ->
-                        runCatching { ProviderCredentialRepository.account(provider.id, provider.authMode) }
+                    oauthBindings.forEach { (id, authMode) ->
+                        runCatching { ProviderCredentialRepository.account(id, authMode) }
                             .getOrNull()
-                            ?.let { put(provider.id, it) }
+                            ?.let { put(id, it) }
                     }
                 }
             }
@@ -355,9 +365,11 @@ internal fun ModelProviderListScreen(
         }
     }
 
-    val displayNames = providers.associate { provider ->
-        val nameRes = BuiltinProviders.defaultNameRes(provider.id, provider.name)
-        provider.id to (if (nameRes != null) stringResource(nameRes) else provider.name)
+    val displayNames = remember(providers, configuration) {
+        providers.associate { provider ->
+            val nameRes = BuiltinProviders.defaultNameRes(provider.id, provider.name)
+            provider.id to (if (nameRes != null) context.getString(nameRes) else provider.name)
+        }
     }
     val filteredProviders = remember(providers, searchQuery, displayNames) {
         val query = searchQuery.trim()
@@ -386,16 +398,17 @@ internal fun ModelProviderListScreen(
         displayNames[target.id] ?: target.name
     }.orEmpty()
     val onConfirmDelete: () -> Unit = {
-        scope.launch {
-            activeDeleteTarget?.let { provider ->
-                ProviderRepository.deleteProvider(provider.id)
+        val target = activeDeleteTarget
+        providerToDelete = null
+        if (target != null) {
+            scope.launch(Dispatchers.IO) {
+                ProviderRepository.deleteProvider(target.id)
                 RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
             }
-            providerToDelete = null
         }
     }
     val onSelectProvider: (ProviderSetting) -> Unit = { provider ->
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             RuntimeConfigRepository.setSelectedProviderId(provider.id)
             RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
         }
@@ -411,24 +424,36 @@ internal fun ModelProviderListScreen(
     }
     val customDefaultName = stringResource(R.string.provider_i18n_add_custom_default_name)
     val onCreateFromTemplate: (ProviderAddTemplate) -> Unit = { template ->
-        showAddSheet = false
-        searchQuery = ""
-        scope.launch {
-            val defaultName = if (template == ProviderAddTemplate.CUSTOM_API_KEY) customDefaultName else null
-            val added = ProviderRepository.createFromTemplate(template, defaultName)
-            if (added.isEnabled) {
-                RuntimeConfigRepository.setSelectedProviderId(added.id)
+        if (pendingCreatedNavigation == null) {
+            searchQuery = ""
+            pendingCreatedNavigation = scope.async(Dispatchers.IO) {
+                val defaultName = if (template == ProviderAddTemplate.CUSTOM_API_KEY) customDefaultName else null
+                val added = ProviderRepository.createFromTemplate(template, defaultName)
+                if (added.isEnabled) {
+                    RuntimeConfigRepository.setSelectedProviderId(added.id)
+                }
+                RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
+                added.id
             }
-            RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
-            onNavigate(AppRoute.ModelProviderDetail(added.id))
+            showAddSheet = false
         }
     }
-    val onAddPreset: (ProviderSetting) -> Unit = { preset ->
-        scope.launch {
-            ProviderRepository.addPresetProvider(preset.id)
-            RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
+    val onAddSheetDismissFinished: () -> Unit = {
+        val job = pendingCreatedNavigation
+        if (!showAddSheet && job != null) {
+            pendingCreatedNavigation = null
+            scope.launch {
+                runCatching { job.await() }.onSuccess { createdId ->
+                    onNavigate(AppRoute.ModelProviderDetail(createdId))
+                }
+            }
         }
     }
+
+    val deletePainter = rememberSymbolPainter(MiuixIcons.Symbol.Delete)
+    val moveUpPainter = rememberSymbolPainter(MiuixIcons.Symbol.CollapseList)
+    val moveDownPainter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList)
+    val dragHandlePainter = rememberSymbolPainter(MiuixIcons.Symbol.ListView)
 
     ScaffoldPage(
         title = stringResource(R.string.ui_model_provider_e8c7f5),
@@ -437,13 +462,6 @@ internal fun ModelProviderListScreen(
         },
         listState = listState,
         actions = {
-            if (!reordering) {
-                TopBarActionButton(
-                    icon = MiuixIcons.Symbol.Store,
-                    contentDescription = stringResource(R.string.provider_i18n_preset_providers_title),
-                    onClick = { showPresetSheet = true },
-                )
-            }
             if (showReorderButton) {
                 TopBarActionButton(
                     icon = if (reordering) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Sort1,
@@ -458,6 +476,29 @@ internal fun ModelProviderListScreen(
                     icon = MiuixIcons.Symbol.Add,
                     contentDescription = stringResource(R.string.provider_i18n_add_provider_title),
                     onClick = { showAddSheet = true },
+                )
+            }
+        },
+        overlay = {
+            AddProviderSheet(
+                show = showAddSheet,
+                onDismissRequest = { showAddSheet = false },
+                onDismissFinished = onAddSheetDismissFinished,
+                onSelectTemplate = onCreateFromTemplate,
+            )
+            GlassDialog(
+                show = providerToDelete != null,
+                backdrop = currentGlassOverlayBackdrop(),
+                title = stringResource(R.string.ui_remove_provider_9f848f),
+                summary = stringResource(R.string.provider_delete_summary, activeDeleteName),
+                onDismissRequest = { providerToDelete = null },
+                onDismissFinished = { if (providerToDelete == null) retainedProviderToDelete = null },
+            ) {
+                DialogActions(
+                    confirmText = stringResource(R.string.ui_delete_3755f5),
+                    destructive = true,
+                    onCancel = { providerToDelete = null },
+                    onConfirm = onConfirmDelete,
                 )
             }
         },
@@ -503,26 +544,6 @@ internal fun ModelProviderListScreen(
                                 }
                             },
                             onClick = { showAddSheet = true },
-                        )
-                        ArrowPreference(
-                            title = stringResource(R.string.provider_i18n_preset_providers_title),
-                            summary = stringResource(R.string.provider_i18n_preset_providers_summary),
-                            startAction = {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(end = 8.dp)
-                                        .size(24.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Store),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(22.dp),
-                                        tint = MiuixTheme.colorScheme.primary,
-                                    )
-                                }
-                            },
-                            onClick = { showPresetSheet = true },
                         )
                         ArrowPreference(
                             title = stringResource(R.string.catalog_i18n_title),
@@ -628,14 +649,6 @@ internal fun ModelProviderListScreen(
                 val rowKey = providerRowKey(provider.id)
                 val isDragged = reordering && draggedId == provider.id
                 val isSettling = reordering && settlingId == provider.id
-                val dragScale by animateFloatAsState(
-                    targetValue = if (isDragged) 1.02f else 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
-                    ),
-                    label = "provider_drag_scale",
-                )
                 val placementSpec = if (reordering && animateReorderPlacements && !isDragged && !isSettling) {
                     spring<IntOffset>(
                         dampingRatio = Spring.DampingRatioNoBouncy,
@@ -644,16 +657,23 @@ internal fun ModelProviderListScreen(
                 } else {
                     null
                 }
-                Box(
-                    modifier = Modifier
-                        .zIndex(if (isDragged || isSettling) 1f else 0f)
+                val itemModifier = if (isDragged || isSettling) {
+                    val dragScale by animateFloatAsState(
+                        targetValue = if (isDragged) 1.02f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        label = "provider_drag_scale",
+                    )
+                    Modifier
+                        .zIndex(1f)
                         .animateItem(
                             fadeInSpec = null,
                             fadeOutSpec = null,
                             placementSpec = placementSpec,
                         )
                         .graphicsLayer {
-                            // 在绘制阶段按当前布局偏移反推位移，交换帧与自动滚动期间始终贴合手指。
                             when {
                                 isDragged -> {
                                     val currentOffset = listState.layoutInfo.visibleItemsInfo
@@ -667,8 +687,15 @@ internal fun ModelProviderListScreen(
                             }
                             scaleX = dragScale
                             scaleY = dragScale
-                        },
-                ) {
+                        }
+                } else {
+                    Modifier.animateItem(
+                        fadeInSpec = null,
+                        fadeOutSpec = null,
+                        placementSpec = placementSpec,
+                    )
+                }
+                Box(modifier = itemModifier) {
                     PreferenceGroupItem(
                         isFirst = index == 0,
                         isLast = index == primaryProviders.lastIndex,
@@ -681,42 +708,50 @@ internal fun ModelProviderListScreen(
                             reordering = reordering,
                             canMoveUp = index > 0,
                             canMoveDown = index < primaryProviders.lastIndex,
+                            deletePainter = deletePainter,
+                            moveUpPainter = moveUpPainter,
+                            moveDownPainter = moveDownPainter,
+                            dragHandlePainter = dragHandlePainter,
                             onOpen = { onNavigate(AppRoute.ModelProviderDetail(provider.id)) },
                             onDelete = { providerToDelete = provider },
                             onSelect = { onSelectProvider(provider) },
                             onMoveUp = { stepMove(index, index - 1) },
                             onMoveDown = { stepMove(index, index + 1) },
-                            dragHandleModifier = Modifier.pointerInput(provider.id) {
-                                detectDragGestures(
-                                    onDragStart = {
-                                        val startOffset = listState.layoutInfo.visibleItemsInfo
-                                            .firstOrNull { it.key == rowKey }
-                                            ?.offset
-                                            ?: return@detectDragGestures
-                                        settleJob?.cancel()
-                                        settlingId = null
-                                        draggedId = provider.id
-                                        draggedTargetViewportY = startOffset.toFloat()
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    },
-                                    onDrag = { change, dragAmount ->
-                                        if (draggedId != provider.id) return@detectDragGestures
-                                        change.consume()
-                                        draggedTargetViewportY += dragAmount.y
-                                        trySwapDraggedProvider(
-                                            activeId = provider.id,
-                                            targetViewportY = draggedTargetViewportY,
-                                            currentOrder = latestOrderedProviders,
-                                            listState = listState,
-                                            onReorder = { orderedProviders = it },
-                                            onSwapped = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            },
-                                        )
-                                    },
-                                    onDragEnd = { finishDrag(provider.id) },
-                                    onDragCancel = { finishDrag(provider.id) },
-                                )
+                            dragHandleModifier = if (reordering) {
+                                Modifier.pointerInput(provider.id) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            val startOffset = listState.layoutInfo.visibleItemsInfo
+                                                .firstOrNull { it.key == rowKey }
+                                                ?.offset
+                                                ?: return@detectDragGestures
+                                            settleJob?.cancel()
+                                            settlingId = null
+                                            draggedId = provider.id
+                                            draggedTargetViewportY = startOffset.toFloat()
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            if (draggedId != provider.id) return@detectDragGestures
+                                            change.consume()
+                                            draggedTargetViewportY += dragAmount.y
+                                            trySwapDraggedProvider(
+                                                activeId = provider.id,
+                                                targetViewportY = draggedTargetViewportY,
+                                                currentOrder = latestOrderedProviders,
+                                                listState = listState,
+                                                onReorder = { orderedProviders = it },
+                                                onSwapped = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                },
+                                            )
+                                        },
+                                        onDragEnd = { finishDrag(provider.id) },
+                                        onDragCancel = { finishDrag(provider.id) },
+                                    )
+                                }
+                            } else {
+                                Modifier
                             },
                         )
                     }
@@ -765,6 +800,10 @@ internal fun ModelProviderListScreen(
                                 reordering = false,
                                 canMoveUp = false,
                                 canMoveDown = false,
+                                deletePainter = deletePainter,
+                                moveUpPainter = moveUpPainter,
+                                moveDownPainter = moveDownPainter,
+                                dragHandlePainter = dragHandlePainter,
                                 onOpen = { onNavigate(AppRoute.ModelProviderDetail(provider.id)) },
                                 onDelete = { providerToDelete = provider },
                                 onSelect = { onSelectProvider(provider) },
@@ -777,52 +816,6 @@ internal fun ModelProviderListScreen(
                 }
             }
         }
-    }
-
-    AddProviderSheet(
-        show = showAddSheet,
-        magpieSummary = magpieShortcutSummary,
-        onDismissRequest = { showAddSheet = false },
-        onSelectTemplate = onCreateFromTemplate,
-        onOpenPresets = {
-            showAddSheet = false
-            showPresetSheet = true
-        },
-        onOpenCommunityCatalog = {
-            showAddSheet = false
-            onNavigate(AppRoute.CommunityCatalog)
-        },
-        onOpenLocalMagpie = {
-            showAddSheet = false
-            onNavigate(AppRoute.LocalMagpie)
-        },
-    )
-
-    PresetProvidersSheet(
-        show = showPresetSheet,
-        addedProviderIds = remember(providers) { providers.mapTo(mutableSetOf()) { it.id } },
-        onDismissRequest = { showPresetSheet = false },
-        onAddPreset = onAddPreset,
-        onOpenExistingPreset = { presetId ->
-            showPresetSheet = false
-            onNavigate(AppRoute.ModelProviderDetail(presetId))
-        },
-    )
-
-    GlassDialog(
-        show = providerToDelete != null,
-        backdrop = currentGlassOverlayBackdrop(),
-        title = stringResource(R.string.ui_remove_provider_9f848f),
-        summary = stringResource(R.string.provider_delete_summary, activeDeleteName),
-        onDismissRequest = { providerToDelete = null },
-        onDismissFinished = { if (providerToDelete == null) retainedProviderToDelete = null },
-    ) {
-        DialogActions(
-            confirmText = stringResource(R.string.ui_delete_3755f5),
-            destructive = true,
-            onCancel = { providerToDelete = null },
-            onConfirm = onConfirmDelete,
-        )
     }
 }
 
@@ -892,6 +885,10 @@ private fun ProviderRow(
     reordering: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
+    deletePainter: Painter,
+    moveUpPainter: Painter,
+    moveDownPainter: Painter,
+    dragHandlePainter: Painter,
     onOpen: () -> Unit,
     onDelete: (() -> Unit)?,
     onSelect: () -> Unit,
@@ -899,7 +896,6 @@ private fun ProviderRow(
     onMoveDown: () -> Unit,
     dragHandleModifier: Modifier,
 ) {
-    val opacity = if (provider.isEnabled) 1f else 0.6f
     val isSubscription = ProviderAuthModes.isOAuth(provider.authMode)
     val modeLabel = when (provider.authMode) {
         ProviderAuthModes.OPENAI_CHATGPT -> stringResource(R.string.provider_i18n_type_subscription, "ChatGPT")
@@ -931,75 +927,68 @@ private fun ProviderRow(
                     Modifier.combinedClickable(onClick = onOpen, onLongClick = onDelete)
                 },
             )
-            .graphicsLayer { alpha = opacity },
+            .then(
+                if (provider.isEnabled) Modifier else Modifier.graphicsLayer { alpha = 0.6f },
+            ),
         startAction = { ProviderIcon(provider) },
         endActions = {
-            AnimatedContent(
-                targetState = reordering,
-                transitionSpec = {
-                    (fadeIn(reorderFade(delayMillis = 60)) + scaleIn(initialScale = 0.92f, animationSpec = reorderMotion()))
-                        .togetherWith(fadeOut(reorderFade()))
-                },
-                label = "provider_row_end_actions",
-            ) { isReorder ->
-                if (isReorder) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onMoveUp, enabled = canMoveUp) {
+            if (reordering) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onMoveUp, enabled = canMoveUp) {
+                        Icon(
+                            painter = moveUpPainter,
+                            contentDescription = stringResource(R.string.provider_i18n_move_up),
+                            modifier = Modifier.size(20.dp),
+                            tint = if (canMoveUp) {
+                                MiuixTheme.colorScheme.onSurfaceVariantActions
+                            } else {
+                                MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                            },
+                        )
+                    }
+                    IconButton(onClick = onMoveDown, enabled = canMoveDown) {
+                        Icon(
+                            painter = moveDownPainter,
+                            contentDescription = stringResource(R.string.provider_i18n_move_down),
+                            modifier = Modifier.size(20.dp),
+                            tint = if (canMoveDown) {
+                                MiuixTheme.colorScheme.onSurfaceVariantActions
+                            } else {
+                                MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                            },
+                        )
+                    }
+                    Box(
+                        modifier = dragHandleModifier
+                            .size(40.dp)
+                            .semantics { contentDescription = dragDescription },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = dragHandlePainter,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                        )
+                    }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onDelete != null) {
+                        IconButton(onClick = onDelete) {
                             Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.CollapseList),
-                                contentDescription = stringResource(R.string.provider_i18n_move_up),
-                                modifier = Modifier.size(20.dp),
-                                tint = if (canMoveUp) {
-                                    MiuixTheme.colorScheme.onSurfaceVariantActions
-                                } else {
-                                    MiuixTheme.colorScheme.disabledOnSecondaryVariant
-                                },
-                            )
-                        }
-                        IconButton(onClick = onMoveDown, enabled = canMoveDown) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
-                                contentDescription = stringResource(R.string.provider_i18n_move_down),
-                                modifier = Modifier.size(20.dp),
-                                tint = if (canMoveDown) {
-                                    MiuixTheme.colorScheme.onSurfaceVariantActions
-                                } else {
-                                    MiuixTheme.colorScheme.disabledOnSecondaryVariant
-                                },
-                            )
-                        }
-                        Box(
-                            modifier = dragHandleModifier
-                                .size(40.dp)
-                                .semantics { contentDescription = dragDescription },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = rememberSymbolPainter(MiuixIcons.Symbol.ListView),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
+                                painter = deletePainter,
+                                contentDescription = stringResource(R.string.ui_remove_provider_9f848f),
+                                modifier = Modifier.size(19.dp),
                                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                             )
                         }
                     }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (onDelete != null) {
-                            IconButton(onClick = onDelete) {
-                                Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
-                                    contentDescription = stringResource(R.string.ui_remove_provider_9f848f),
-                                    modifier = Modifier.size(19.dp),
-                                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                )
-                            }
-                        }
-                        Checkbox(
-                            state = ToggleableState(isSelected),
-                            onClick = if (provider.isEnabled) onSelect else null,
-                            enabled = provider.isEnabled,
-                        )
-                    }
+                    Checkbox(
+                        state = ToggleableState(isSelected),
+                        onClick = if (provider.isEnabled) onSelect else null,
+                        enabled = provider.isEnabled,
+                    )
                 }
             }
         },
@@ -1020,22 +1009,12 @@ private fun ProviderRow(
                 Spacer(modifier = Modifier.width(6.dp))
                 TagChip(text = stringResource(R.string.provider_i18n_subscription_badge))
             }
-            AnimatedVisibility(
-                visible = !reordering && isSelected,
-                enter = expandHorizontally(reorderMotion()) + fadeIn(reorderFade(delayMillis = 40)),
-                exit = shrinkHorizontally(reorderMotion()) + fadeOut(reorderFade()),
-            ) {
-                Row {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    TagChip(text = stringResource(R.string.ui_current_25e74d), tone = TagChipTone.Emphasized)
-                }
+            if (!reordering && isSelected) {
+                Spacer(modifier = Modifier.width(6.dp))
+                TagChip(text = stringResource(R.string.ui_current_25e74d), tone = TagChipTone.Emphasized)
             }
         }
-        AnimatedVisibility(
-            visible = !reordering,
-            enter = expandVertically(reorderMotion(), expandFrom = Alignment.Top) + fadeIn(reorderFade(delayMillis = 40)),
-            exit = shrinkVertically(reorderMotion(), shrinkTowards = Alignment.Top) + fadeOut(reorderFade()),
-        ) {
+        if (!reordering) {
             Text(
                 text = secondaryLine,
                 style = MiuixTheme.textStyles.body2,

@@ -272,6 +272,9 @@ internal object SettingsDataStore {
     @Volatile
     private var cachedSettings: Settings? = null
 
+    @Volatile
+    private var cachedBuiltinProvidersSeeded: Boolean? = null
+
     fun init(context: Context) {
         if (!::dataStore.isInitialized) {
             dataStore = context.applicationContext.dataStore
@@ -302,6 +305,9 @@ internal object SettingsDataStore {
 
     suspend fun setOfficialModelCatalogRevision(revision: Int) {
         ensureInitialized()
+        if (revision == 0) {
+            cachedBuiltinProvidersSeeded = false
+        }
         dataStore.edit { preferences ->
             preferences[OFFICIAL_MODEL_CATALOG_REVISION] = revision
             if (revision == 0) {
@@ -311,19 +317,33 @@ internal object SettingsDataStore {
     }
 
     suspend fun builtinProvidersSeeded(): Boolean {
+        cachedBuiltinProvidersSeeded?.let { return it }
         ensureInitialized()
-        return dataStore.data
+        val seeded = dataStore.data
             .catch { cause ->
                 if (cause is IOException) emit(emptyPreferences()) else throw cause
             }
             .first()[BUILTIN_PROVIDERS_SEEDED] ?: false
+        cachedBuiltinProvidersSeeded = seeded
+        return seeded
     }
 
     suspend fun setBuiltinProvidersSeeded(seeded: Boolean) {
+        if (cachedBuiltinProvidersSeeded == seeded) return
         ensureInitialized()
+        val current = dataStore.data
+            .catch { cause ->
+                if (cause is IOException) emit(emptyPreferences()) else throw cause
+            }
+            .first()[BUILTIN_PROVIDERS_SEEDED] ?: false
+        if (current == seeded) {
+            cachedBuiltinProvidersSeeded = seeded
+            return
+        }
         dataStore.edit { preferences ->
             preferences[BUILTIN_PROVIDERS_SEEDED] = seeded
         }
+        cachedBuiltinProvidersSeeded = seeded
     }
 
     suspend fun updateSettings(transform: (Settings) -> Settings) {

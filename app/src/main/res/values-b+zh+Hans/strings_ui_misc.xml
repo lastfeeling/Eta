@@ -82,7 +82,6 @@
   <string name="provider_i18n_add_provider_entry_summary">选择 API Key 接口接入，或直接登录 ChatGPT / Grok 订阅账号</string>
   <string name="provider_i18n_add_group_subscription">账号订阅登录（OAuth）</string>
   <string name="provider_i18n_add_group_api_key">API Key 接入</string>
-  <string name="provider_i18n_add_group_more">预设与目录</string>
   <string name="provider_i18n_subscription_badge">订阅</string>
   <string name="provider_i18n_type_subscription">%1$s (订阅)</string>
   <string name="provider_i18n_subscription_not_signed_in">未登录账号 · 点击进入登录</string>
@@ -94,10 +93,6 @@
   <string name="provider_i18n_add_claude_api_summary">Anthropic Messages 官方接口或 Claude 兼容中转</string>
   <string name="provider_i18n_add_custom_api_title">自定义兼容接口</string>
   <string name="provider_i18n_add_custom_default_name">自定义提供商</string>
-  <string name="provider_i18n_preset_providers_title">预设提供商</string>
-  <string name="provider_i18n_preset_providers_summary">一键添加 DeepSeek、硅基流动、OpenRouter、阿里百炼等预置配置</string>
-  <string name="provider_i18n_preset_added">已添加</string>
-  <string name="provider_i18n_preset_add_action">添加</string>
   <string name="provider_i18n_api_protocol">API 协议</string>
   <string name="provider_i18n_protocol_responses_summary">主流标准协议</string>
   <string name="provider_i18n_protocol_messages_summary">主流标准协议</string>
