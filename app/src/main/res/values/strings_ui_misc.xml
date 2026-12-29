@@ -352,5 +352,9 @@
   <string name="voice_i18n_system_asr_language_unsupported">The selected system recognizer does not support this language. Switch to another system recognition engine in Speech Recognition settings</string>
   <string name="speech_system_asr_engine">Recognition engine</string>
   <string name="speech_system_asr_engine_default">System default (auto-fallback)</string>
+  <string name="speech_system_asr_missing_mic_tag">No mic permission</string>
+  <string name="speech_system_asr_grant_engine_mic_title">Grant microphone to %1$s</string>
+  <string name="speech_system_asr_grant_engine_mic_summary">Android requires the system recognition engine itself to hold microphone permission. Tap to open %1$s app info → Permissions → Microphone</string>
+  <string name="voice_i18n_system_asr_engine_mic_permission">System recognition engine “%1$s” lacks microphone permission. Open Speech Recognition settings and grant it microphone access</string>
   <string name="speech_system_tts_voice_default">Follow engine default</string>
 </resources>

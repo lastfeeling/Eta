@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.voice.asr
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -9,11 +10,14 @@ import android.content.pm.ResolveInfo
 import android.provider.Settings
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
+import java.util.Locale
 
 internal data class SystemRecognitionEngineOption(
     val componentName: String,
     val packageName: String,
     val label: String,
+    val hasRecordAudioPermission: Boolean = true,
+    val isPreferred: Boolean = true,
 )
 
 internal object SystemSpeechRecognizer {
@@ -27,6 +31,31 @@ internal object SystemSpeechRecognizer {
         } else {
             null
         }
+    }
+
+    internal fun hasRecordAudioPermission(context: Context, packageName: String): Boolean =
+        runCatching {
+            context.packageManager.checkPermission(
+                Manifest.permission.RECORD_AUDIO,
+                packageName,
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+
+    internal fun isPreferredSpeechPackage(packageName: String, isSystemApp: Boolean): Boolean {
+        if (isSystemApp) return true
+        val lower = packageName.lowercase(Locale.ROOT)
+        return lower == XIAOMI_SPEECH_PACKAGE ||
+            lower == GOOGLE_SPEECH_PACKAGE ||
+            lower == "com.google.android.googlequicksearchbox" ||
+            lower == "com.google.android.as" ||
+            lower.contains("speech") ||
+            lower.contains("tts") ||
+            lower.contains("voice") ||
+            lower.contains("whisper") ||
+            lower.contains("sherpa") ||
+            lower.contains("futo") ||
+            lower.contains("vosk") ||
+            lower.contains("sayboard")
     }
 
     internal fun queryInstalledEngines(context: Context): List<SystemRecognitionEngineOption> {
@@ -52,23 +81,36 @@ internal object SystemSpeechRecognizer {
                 ) {
                     return@mapNotNull null
                 }
-                info to serviceInfo
+                val isSystem = (serviceInfo.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM != 0
+                val isConfigured = ComponentName(serviceInfo.packageName, serviceInfo.name) == configured
+                val isPreferred = isConfigured || isPreferredSpeechPackage(serviceInfo.packageName, isSystem)
+                val hasMic = hasRecordAudioPermission(appContext, serviceInfo.packageName)
+                EngineEntry(
+                    info = info,
+                    serviceInfo = serviceInfo,
+                    isConfigured = isConfigured,
+                    isSystem = isSystem,
+                    isPreferred = isPreferred,
+                    hasMic = hasMic,
+                )
             }
             .sortedWith(
-                compareByDescending<Pair<ResolveInfo, android.content.pm.ServiceInfo>> { (_, si) ->
-                    ComponentName(si.packageName, si.name) == configured
-                }.thenByDescending { (_, si) ->
-                    si.packageName == "com.xiaomi.mibrain.speech" ||
-                        si.packageName.contains("speech", ignoreCase = true)
-                }.thenByDescending { (_, si) ->
-                    (si.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM != 0
-                },
+                compareByDescending<EngineEntry> { it.isConfigured && it.hasMic }
+                    .thenByDescending { it.isPreferred && it.hasMic }
+                    .thenByDescending { it.isConfigured }
+                    .thenByDescending {
+                        it.serviceInfo.packageName == XIAOMI_SPEECH_PACKAGE ||
+                            it.serviceInfo.packageName.contains("speech", ignoreCase = true)
+                    }
+                    .thenByDescending { it.isSystem }
+                    .thenByDescending { it.hasMic },
             )
-            .mapNotNull { (info, si) ->
+            .mapNotNull { entry ->
+                val si = entry.serviceInfo
                 val component = ComponentName(si.packageName, si.name).flattenToString()
                 if (!seen.add(component)) return@mapNotNull null
                 val label = runCatching {
-                    info.loadLabel(pm).toString().trim()
+                    entry.info.loadLabel(pm).toString().trim()
                 }.getOrDefault("").ifBlank {
                     runCatching {
                         pm.getApplicationLabel(si.applicationInfo).toString().trim()
@@ -78,6 +120,8 @@ internal object SystemSpeechRecognizer {
                     componentName = component,
                     packageName = si.packageName,
                     label = label,
+                    hasRecordAudioPermission = entry.hasMic,
+                    isPreferred = entry.isPreferred,
                 )
             }
             .toList()
@@ -92,13 +136,54 @@ internal object SystemSpeechRecognizer {
             ComponentName.unflattenFromString(trimmed)?.let { return listOf(it) }
         }
         val appContext = context.applicationContext
+        val installed = queryInstalledEngines(appContext)
+        val preferred = installed.filter { it.isPreferred }
+        val pool = preferred.ifEmpty { installed }
         val ordered = LinkedHashSet<ComponentName>()
-        resolveExternalService(appContext)?.let(ordered::add)
-        queryInstalledEngines(appContext).forEach { option ->
+        pool.forEach { option ->
             ComponentName.unflattenFromString(option.componentName)?.let(ordered::add)
         }
+        resolveExternalService(appContext)?.let(ordered::add)
         return ordered.toList()
     }
+
+    internal fun resolveEngineLabel(context: Context, component: ComponentName?): String {
+        if (component == null) return ""
+        val appContext = context.applicationContext
+        val flattened = component.flattenToString()
+        queryInstalledEngines(appContext).firstOrNull {
+            it.componentName == flattened || it.packageName == component.packageName
+        }?.let { return it.label }
+        val pm = appContext.packageManager
+        return runCatching {
+            val appInfo = pm.getApplicationInfo(component.packageName, 0)
+            pm.getApplicationLabel(appInfo).toString().trim()
+        }.getOrDefault("").ifBlank { component.packageName }
+    }
+
+    internal fun engineMissingMicPermission(
+        installed: List<SystemRecognitionEngineOption>,
+        selectedComponent: String,
+    ): SystemRecognitionEngineOption? {
+        val trimmed = selectedComponent.trim()
+        if (trimmed.isNotEmpty()) {
+            return installed.firstOrNull { it.componentName == trimmed }
+                ?.takeUnless { it.hasRecordAudioPermission }
+        }
+        val preferred = installed.filter { it.isPreferred }.ifEmpty { installed }
+        if (preferred.any { it.hasRecordAudioPermission }) return null
+        return preferred.firstOrNull { it.packageName == XIAOMI_SPEECH_PACKAGE }
+            ?: preferred.firstOrNull()
+    }
+
+    private data class EngineEntry(
+        val info: ResolveInfo,
+        val serviceInfo: android.content.pm.ServiceInfo,
+        val isConfigured: Boolean,
+        val isSystem: Boolean,
+        val isPreferred: Boolean,
+        val hasMic: Boolean,
+    )
 
     internal fun resolveExternalService(context: Context): ComponentName? {
         val configured = configuredService(context)
@@ -144,4 +229,6 @@ internal object SystemSpeechRecognizer {
         .firstOrNull()
 
     private const val VOICE_RECOGNITION_SERVICE = "voice_recognition_service"
+    private const val XIAOMI_SPEECH_PACKAGE = "com.xiaomi.mibrain.speech"
+    private const val GOOGLE_SPEECH_PACKAGE = "com.google.android.tts"
 }

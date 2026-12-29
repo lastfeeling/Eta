@@ -1,8 +1,10 @@
 package io.github.mangi.eta.agent.voice.asr
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -67,7 +69,11 @@ internal suspend fun recognizeSystemSpeech(
         )
     }
 
+    val hasAppRecordAudio = appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
     var lastRetryableError: Int? = null
+    var lastFailedComponent: ComponentName? = null
+    var permissionMissingComponent: ComponentName? = null
     for ((index, attempt) in attempts.withIndex()) {
         val (component, language) = attempt
         val hasFallback = index < attempts.lastIndex
@@ -78,6 +84,7 @@ internal suspend fun recognizeSystemSpeech(
                 language = language,
                 endpointSilenceMs = endpointSilenceMs,
                 allowFallbackOnError = hasFallback,
+                hasAppRecordAudioPermission = hasAppRecordAudio,
                 onReady = onReady,
                 onLevel = onLevel,
                 onPreview = onPreview,
@@ -85,13 +92,33 @@ internal suspend fun recognizeSystemSpeech(
             )
         } catch (retryable: RetryableRecognitionFailure) {
             lastRetryableError = retryable.errorCode
+            lastFailedComponent = component
+            if (
+                retryable.errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS &&
+                hasAppRecordAudio &&
+                component != null &&
+                permissionMissingComponent == null
+            ) {
+                permissionMissingComponent = component
+            }
             AndroidAgentLogger.warn(
                 "System ASR attempt failed: component=${component?.flattenToShortString() ?: "on_device"} " +
                     "lang=$language error=${retryable.errorCode}, trying next fallback",
             )
         }
     }
-    throw mapSystemRecognitionError(lastRetryableError ?: SpeechRecognizer.ERROR_CLIENT)
+    if (permissionMissingComponent != null && hasAppRecordAudio) {
+        throw mapSystemRecognitionError(
+            error = SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+            hasAppRecordAudioPermission = true,
+            engineLabel = SystemSpeechRecognizer.resolveEngineLabel(appContext, permissionMissingComponent),
+        )
+    }
+    throw mapSystemRecognitionError(
+        error = lastRetryableError ?: SpeechRecognizer.ERROR_CLIENT,
+        hasAppRecordAudioPermission = hasAppRecordAudio,
+        engineLabel = SystemSpeechRecognizer.resolveEngineLabel(appContext, lastFailedComponent),
+    )
 }
 
 private suspend fun runSingleSystemRecognition(
@@ -100,6 +127,7 @@ private suspend fun runSingleSystemRecognition(
     language: String,
     endpointSilenceMs: Int,
     allowFallbackOnError: Boolean,
+    hasAppRecordAudioPermission: Boolean,
     onReady: () -> Unit,
     onLevel: (Float) -> Unit,
     onPreview: (String) -> Unit,
@@ -200,12 +228,18 @@ private suspend fun runSingleSystemRecognition(
                         if (
                             allowFallbackOnError &&
                             !receivedSpeech &&
-                            isFallbackEligibleError(error)
+                            isFallbackEligibleError(error, hasAppRecordAudioPermission)
                         ) {
                             deferred.completeExceptionally(RetryableRecognitionFailure(error))
                             return
                         }
-                        deferred.completeExceptionally(mapSystemRecognitionError(error))
+                        deferred.completeExceptionally(
+                            mapSystemRecognitionError(
+                                error = error,
+                                hasAppRecordAudioPermission = hasAppRecordAudioPermission,
+                                engineLabel = SystemSpeechRecognizer.resolveEngineLabel(context, component),
+                            ),
+                        )
                     }
 
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -268,21 +302,43 @@ internal fun normalizeRecognitionLanguage(
     }
 }
 
-internal fun isFallbackEligibleError(error: Int): Boolean = when (error) {
+internal fun isFallbackEligibleError(
+    error: Int,
+    hasAppRecordAudioPermission: Boolean = false,
+): Boolean = when (error) {
     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
     SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
     SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
     SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
     SpeechRecognizer.ERROR_CLIENT,
     -> true
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> hasAppRecordAudioPermission
     else -> false
 }
 
-internal fun mapSystemRecognitionError(error: Int): SpeechFailure = when (error) {
-    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> SpeechFailure(
-        SpeechErrorCode.PERMISSION,
-        AppStrings.get(R.string.voice_i18n_mic_permission_required, "请允许 Eta 使用麦克风"),
-    )
+internal fun mapSystemRecognitionError(
+    error: Int,
+    hasAppRecordAudioPermission: Boolean = false,
+    engineLabel: String = "",
+): SpeechFailure = when (error) {
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> if (hasAppRecordAudioPermission) {
+        val displayEngine = engineLabel.ifBlank {
+            AppStrings.get(R.string.speech_system_asr_engine, "系统语音识别引擎")
+        }
+        SpeechFailure(
+            SpeechErrorCode.CONFIGURATION,
+            AppStrings.get(
+                R.string.voice_i18n_system_asr_engine_mic_permission,
+                "系统识别引擎「%1\$s」未开启麦克风权限，请在语音识别设置中点击前往引擎权限页开启",
+                displayEngine,
+            ),
+        )
+    } else {
+        SpeechFailure(
+            SpeechErrorCode.PERMISSION,
+            AppStrings.get(R.string.voice_i18n_mic_permission_required, "请允许 Eta 使用麦克风"),
+        )
+    }
     SpeechRecognizer.ERROR_NO_MATCH,
     SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
     -> SpeechFailure(

@@ -1,16 +1,25 @@
 package io.github.mangi.eta.ui.screens.voice
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.voice.asr.SystemSpeechRecognizer
@@ -161,11 +170,21 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
 @Composable
 private fun SystemAsrEngineRow(store: SpeechSettingsStore) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var refreshTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val settings = store.settings
-    val installed = remember(context.applicationContext) {
+    val installed = remember(context.applicationContext, refreshTick) {
         SystemSpeechRecognizer.queryInstalledEngines(context)
     }
     val defaultLabel = stringResource(R.string.speech_system_asr_engine_default)
+    val missingMicTag = stringResource(R.string.speech_system_asr_missing_mic_tag)
     val components = remember(installed, settings.systemAsrService) {
         buildList {
             add("")
@@ -174,10 +193,19 @@ private fun SystemAsrEngineRow(store: SpeechSettingsStore) {
             if (current.isNotEmpty() && current !in this) add(current)
         }
     }
-    val labels = remember(installed, components, defaultLabel) {
-        val byComponent = installed.associate { it.componentName to it.label }
+    val labels = remember(installed, components, defaultLabel, missingMicTag) {
+        val byComponent = installed.associateBy { it.componentName }
         components.map { comp ->
-            if (comp.isEmpty()) defaultLabel else byComponent[comp] ?: comp
+            if (comp.isEmpty()) {
+                defaultLabel
+            } else {
+                val option = byComponent[comp]
+                when {
+                    option == null -> comp
+                    option.hasRecordAudioPermission -> option.label
+                    else -> "${option.label}（$missingMicTag）"
+                }
+            }
         }
     }
     val selectedIndex = components.indexOf(settings.systemAsrService.trim()).coerceAtLeast(0)
@@ -192,6 +220,31 @@ private fun SystemAsrEngineRow(store: SpeechSettingsStore) {
             }
         },
     )
+    val missingMicEngine = remember(installed, settings.systemAsrService) {
+        SystemSpeechRecognizer.engineMissingMicPermission(installed, settings.systemAsrService)
+    }
+    if (missingMicEngine != null) {
+        ArrowPreference(
+            title = stringResource(
+                R.string.speech_system_asr_grant_engine_mic_title,
+                missingMicEngine.label,
+            ),
+            summary = stringResource(
+                R.string.speech_system_asr_grant_engine_mic_summary,
+                missingMicEngine.label,
+            ),
+            onClick = {
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", missingMicEngine.packageName, null),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                } catch (_: Throwable) {
+                }
+            },
+        )
+    }
 }
 
 @Composable

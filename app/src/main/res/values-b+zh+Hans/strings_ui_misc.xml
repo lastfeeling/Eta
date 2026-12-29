@@ -341,5 +341,9 @@
   <string name="voice_i18n_system_asr_language_unsupported">当前系统识别引擎不支持所选语言，请在语音识别设置中切换其他系统识别引擎（如小爱语音引擎）</string>
   <string name="speech_system_asr_engine">识别引擎</string>
   <string name="speech_system_asr_engine_default">跟随系统默认（自动回退）</string>
+  <string name="speech_system_asr_missing_mic_tag">未授麦克风权限</string>
+  <string name="speech_system_asr_grant_engine_mic_title">授予「%1$s」麦克风权限</string>
+  <string name="speech_system_asr_grant_engine_mic_summary">Android 要求系统识别引擎本身也开启麦克风权限，点击直达「%1$s」应用信息 → 权限管理 → 麦克风</string>
+  <string name="voice_i18n_system_asr_engine_mic_permission">系统识别引擎「%1$s」未开启麦克风权限，请前往「语音识别」设置点击授予权限</string>
   <string name="speech_system_tts_voice_default">跟随引擎默认</string>
 </resources>

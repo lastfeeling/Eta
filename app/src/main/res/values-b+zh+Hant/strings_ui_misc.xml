@@ -341,5 +341,9 @@
   <string name="voice_i18n_system_asr_language_unsupported">目前系統辨識引擎不支援所選語言，請在語音辨識設定中切換其他系統辨識引擎</string>
   <string name="speech_system_asr_engine">辨識引擎</string>
   <string name="speech_system_asr_engine_default">跟隨系統預設（自動回退）</string>
+  <string name="speech_system_asr_missing_mic_tag">未授麥克風權限</string>
+  <string name="speech_system_asr_grant_engine_mic_title">授予「%1$s」麥克風權限</string>
+  <string name="speech_system_asr_grant_engine_mic_summary">Android 要求系統辨識引擎本身也開啟麥克風權限，點擊直達「%1$s」應用程式資訊 → 權限管理 → 麥克風</string>
+  <string name="voice_i18n_system_asr_engine_mic_permission">系統辨識引擎「%1$s」未開啟麥克風權限，請前往「語音辨識」設定點擊授予權限</string>
   <string name="speech_system_tts_voice_default">跟隨引擎預設</string>
 </resources>

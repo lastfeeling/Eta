@@ -4,10 +4,14 @@ import android.app.Application
 import android.os.Looper
 import android.speech.SpeechRecognizer
 import io.github.mangi.eta.agent.voice.asr.SpeechInputController
+import io.github.mangi.eta.agent.voice.asr.SystemRecognitionEngineOption
 import io.github.mangi.eta.agent.voice.asr.SystemRecognitionSession
+import io.github.mangi.eta.agent.voice.asr.SystemSpeechRecognizer
 import io.github.mangi.eta.agent.voice.asr.isFallbackEligibleError
+import io.github.mangi.eta.agent.voice.asr.mapSystemRecognitionError
 import io.github.mangi.eta.agent.voice.asr.normalizeRecognitionLanguage
 import io.github.mangi.eta.agent.voice.audio.SpeechAudioLease
+import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
 import io.github.mangi.eta.agent.voice.tts.SpeechPlaybackController
 import io.github.mangi.eta.agent.voice.tts.splitForSystemTts
 import io.github.mangi.eta.data.model.AsrProvider
@@ -179,6 +183,62 @@ class SystemSpeechSupportTest {
         assertTrue(isFallbackEligibleError(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED))
         assertTrue(isFallbackEligibleError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))
         assertFalse(isFallbackEligibleError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS))
+        assertTrue(
+            isFallbackEligibleError(
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+                hasAppRecordAudioPermission = true,
+            ),
+        )
         assertFalse(isFallbackEligibleError(SpeechRecognizer.ERROR_NO_MATCH))
+    }
+
+    @Test
+    fun insufficientPermissionsDistinguishesAppVsSystemEnginePermission() {
+        val appDenied = mapSystemRecognitionError(
+            error = SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+            hasAppRecordAudioPermission = false,
+            engineLabel = "小爱语音引擎",
+        )
+        assertEquals(SpeechErrorCode.PERMISSION, appDenied.code)
+
+        val engineDenied = mapSystemRecognitionError(
+            error = SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+            hasAppRecordAudioPermission = true,
+            engineLabel = "小爱语音引擎",
+        )
+        assertEquals(SpeechErrorCode.CONFIGURATION, engineDenied.code)
+        assertTrue(engineDenied.userMessage.contains("小爱语音引擎"))
+
+        val installed = listOf(
+            SystemRecognitionEngineOption(
+                componentName = "com.google.android.tts/.GoogleTTSRecognitionService",
+                packageName = "com.google.android.tts",
+                label = "Google 语音服务",
+                hasRecordAudioPermission = false,
+                isPreferred = true,
+            ),
+            SystemRecognitionEngineOption(
+                componentName = "com.xiaomi.mibrain.speech/.asr.AsrService",
+                packageName = "com.xiaomi.mibrain.speech",
+                label = "小爱语音引擎",
+                hasRecordAudioPermission = false,
+                isPreferred = true,
+            ),
+        )
+        assertEquals(
+            "com.xiaomi.mibrain.speech",
+            SystemSpeechRecognizer.engineMissingMicPermission(installed, "")?.packageName,
+        )
+        val grantedList = installed.map {
+            if (it.packageName == "com.xiaomi.mibrain.speech") it.copy(hasRecordAudioPermission = true) else it
+        }
+        assertNull(SystemSpeechRecognizer.engineMissingMicPermission(grantedList, ""))
+        assertEquals(
+            "com.google.android.tts",
+            SystemSpeechRecognizer.engineMissingMicPermission(
+                grantedList,
+                "com.google.android.tts/.GoogleTTSRecognitionService",
+            )?.packageName,
+        )
     }
 }
