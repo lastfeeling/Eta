@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -20,12 +21,24 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 internal interface SystemRecognitionSession {
     fun finish()
     fun cancel()
+}
+
+internal interface SystemRecognizerHandle {
+    fun setRecognitionListener(listener: RecognitionListener)
+    fun startListening(intent: Intent)
+    fun stopListening()
+    fun cancel()
+    fun destroy()
 }
 
 private class RetryableRecognitionFailure(val errorCode: Int) : Exception("error=$errorCode")
@@ -78,13 +91,15 @@ internal suspend fun recognizeSystemSpeech(
         val (component, language) = attempt
         val hasFallback = index < attempts.lastIndex
         try {
-            return@withTimeout runSingleSystemRecognition(
+            return@withTimeout runContinuousSystemRecognition(
                 context = appContext,
                 component = component,
                 language = language,
                 endpointSilenceMs = endpointSilenceMs,
                 allowFallbackOnError = hasFallback,
                 hasAppRecordAudioPermission = hasAppRecordAudio,
+                engineLabel = SystemSpeechRecognizer.resolveEngineLabel(appContext, component),
+                recognizerFactory = { createPlatformRecognizer(appContext, component) },
                 onReady = onReady,
                 onLevel = onLevel,
                 onPreview = onPreview,
@@ -121,166 +136,605 @@ internal suspend fun recognizeSystemSpeech(
     )
 }
 
-private suspend fun runSingleSystemRecognition(
+private fun createPlatformRecognizer(
+    context: Context,
+    component: ComponentName?,
+): SystemRecognizerHandle {
+    val delegate = if (component != null) {
+        SpeechRecognizer.createSpeechRecognizer(context, component)
+    } else {
+        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+    }
+    return object : SystemRecognizerHandle {
+        override fun setRecognitionListener(listener: RecognitionListener) {
+            delegate.setRecognitionListener(listener)
+        }
+
+        override fun startListening(intent: Intent) {
+            delegate.startListening(intent)
+        }
+
+        override fun stopListening() {
+            delegate.stopListening()
+        }
+
+        override fun cancel() {
+            delegate.cancel()
+        }
+
+        override fun destroy() {
+            delegate.destroy()
+        }
+    }
+}
+
+/**
+ * 经典两阶段语音识别状态机（对齐小爱 / ChatGPT Voice / 微信语音输入）：
+ * 1. 开口前等待阶段：自动断句模式（数字助理浮窗）给足 15 秒开口等待；手动点击/按住说话/测试识别给足 60 秒等待。
+ *    底层 Android SpeechRecognizer 若因内置 2~4 秒短超时提前报 NO_MATCH / SPEECH_TIMEOUT，后台静默无缝续听。
+ * 2. 开口后阶段：
+ *    - 手动听写 / 按住说话（[endpointSilenceMs] == 0）：跨停顿连续拼接多句，绝不中途切断，直到用户点完成或松手。
+ *    - 浮窗自动发送（[endpointSilenceMs] > 0）：仅在已识别出有效文本且静默达到设定停顿时长后才自动收尾发送。
+ */
+internal suspend fun runContinuousSystemRecognition(
     context: Context,
     component: ComponentName?,
     language: String,
     endpointSilenceMs: Int,
     allowFallbackOnError: Boolean,
     hasAppRecordAudioPermission: Boolean,
+    engineLabel: String,
+    recognizerFactory: () -> SystemRecognizerHandle,
+    nowMs: () -> Long = SystemClock::elapsedRealtime,
     onReady: () -> Unit,
     onLevel: (Float) -> Unit,
     onPreview: (String) -> Unit,
     onRegisterSession: (SystemRecognitionSession?) -> Unit,
-): String {
-    val deferred = CompletableDeferred<String>()
-    var recognizer: SpeechRecognizer? = null
-    val destroyed = AtomicBoolean(false)
-    var latestPartial = ""
-    var receivedSpeech = false
-
-    fun destroyRecognizer() {
-        if (!destroyed.compareAndSet(false, true)) return
-        val active = recognizer
-        recognizer = null
-        if (active != null) {
-            runCatching { active.cancel() }
-            runCatching { active.destroy() }
+): String = withContext(Dispatchers.Main.immediate) {
+    coroutineScope {
+        val automaticEndpoint = endpointSilenceMs > 0
+        val initialWaitMs = if (automaticEndpoint) INITIAL_AUTO_ENDPOINT_WAIT_MS else INITIAL_MANUAL_WAIT_MS
+        val postSpeechSilenceMs = if (automaticEndpoint) {
+            endpointSilenceMs.toLong().coerceAtLeast(MIN_POST_SPEECH_SILENCE_MS) + POST_SPEECH_LATENCY_BUFFER_MS
+        } else {
+            0L
         }
-    }
 
-    return try {
-        withContext(Dispatchers.Main.immediate) {
-            val created = if (component != null) {
-                SpeechRecognizer.createSpeechRecognizer(context, component)
-            } else {
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        val deferred = CompletableDeferred<String>()
+        val destroyed = AtomicBoolean(false)
+        val sessionStartedAtMs = nowMs()
+
+        var activeHandle: SystemRecognizerHandle? = null
+        var roundIndex = 0
+        var activeGeneration = 0
+        var roundListening = false
+        var readyNotified = false
+        var finishRequested = false
+        var busyRecoveryCount = 0
+
+        var accumulatedText = ""
+        var currentPartial = ""
+        var lastPreviewedText = ""
+        var lastComparableContent = ""
+        var currentRoundHasSpeech = false
+        var lastTranscriptChangeAtMs = sessionStartedAtMs
+        var lastSpeechActivityAtMs = sessionStartedAtMs
+        var lastPreSpeechVoiceAtMs = sessionStartedAtMs
+
+        var initialWaitJob: Job? = null
+        var postSpeechEndpointJob: Job? = null
+        var finishTimeoutJob: Job? = null
+        var restartJob: Job? = null
+
+        fun hasAnyTranscript(): Boolean = accumulatedText.isNotBlank() || currentPartial.isNotBlank()
+
+        fun combinedTranscript(): String = joinTranscriptSegments(accumulatedText, currentPartial)
+
+        fun destroyActiveHandle() {
+            val handle = activeHandle
+            activeHandle = null
+            roundListening = false
+            if (handle != null) {
+                try {
+                    handle.cancel()
+                } catch (_: Throwable) {
+                }
+                try {
+                    handle.destroy()
+                } catch (_: Throwable) {
+                }
             }
-            recognizer = created
-            onRegisterSession(
-                object : SystemRecognitionSession {
-                    override fun finish() {
-                        if (!destroyed.get()) {
-                            runCatching { created.stopListening() }
-                        }
-                    }
+        }
 
-                    override fun cancel() {
-                        destroyRecognizer()
-                        deferred.cancel()
-                    }
-                },
-            )
-            created.setRecognitionListener(
-                object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        onReady()
-                    }
+        fun shutdownSession() {
+            if (!destroyed.compareAndSet(false, true)) return
+            initialWaitJob?.cancel()
+            postSpeechEndpointJob?.cancel()
+            finishTimeoutJob?.cancel()
+            restartJob?.cancel()
+            destroyActiveHandle()
+        }
 
-                    override fun onBeginningOfSpeech() {
-                        receivedSpeech = true
-                    }
+        fun completeWithTranscriptOrNoSpeech() {
+            val finalTranscript = combinedTranscript().trim()
+            shutdownSession()
+            if (finalTranscript.isNotEmpty()) {
+                deferred.complete(finalTranscript)
+            } else {
+                deferred.completeExceptionally(
+                    mapSystemRecognitionError(
+                        error = SpeechRecognizer.ERROR_NO_MATCH,
+                        hasAppRecordAudioPermission = hasAppRecordAudioPermission,
+                        engineLabel = engineLabel,
+                    ),
+                )
+            }
+        }
 
-                    override fun onRmsChanged(rmsdB: Float) {
-                        val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                        onLevel(normalized)
-                    }
+        fun failSession(throwable: Throwable) {
+            shutdownSession()
+            deferred.completeExceptionally(throwable)
+        }
 
-                    override fun onBufferReceived(buffer: ByteArray?) = Unit
+        fun requestFinish() {
+            if (destroyed.get() || deferred.isCompleted || finishRequested) return
+            finishRequested = true
+            initialWaitJob?.cancel()
+            postSpeechEndpointJob?.cancel()
+            restartJob?.cancel()
 
-                    override fun onEndOfSpeech() {
-                        onLevel(0f)
-                    }
+            val handle = activeHandle
+            val needFinalFlush = roundListening && handle != null &&
+                (currentRoundHasSpeech || currentPartial.isNotBlank() || accumulatedText.isBlank())
+            if (!needFinalFlush) {
+                completeWithTranscriptOrNoSpeech()
+                return
+            }
+            try {
+                handle.stopListening()
+            } catch (_: Throwable) {
+                completeWithTranscriptOrNoSpeech()
+                return
+            }
+            finishTimeoutJob?.cancel()
+            finishTimeoutJob = launch {
+                delay(FINISH_STOP_FLUSH_TIMEOUT_MS)
+                if (!destroyed.get() && !deferred.isCompleted) {
+                    completeWithTranscriptOrNoSpeech()
+                }
+            }
+        }
 
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val text = partialResults
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                        if (text.isNotEmpty()) {
-                            receivedSpeech = true
-                            latestPartial = text
-                            onPreview(text)
-                        }
-                    }
+        fun ensurePostSpeechEndpointWatcher() {
+            if (!automaticEndpoint || !hasAnyTranscript() || finishRequested) return
+            if (postSpeechEndpointJob?.isActive == true) return
+            postSpeechEndpointJob = launch {
+                while (!destroyed.get() && !finishRequested && !deferred.isCompleted) {
+                    val remaining = (lastSpeechActivityAtMs + postSpeechSilenceMs) - nowMs()
+                    if (remaining <= 0L) break
+                    delay(remaining)
+                }
+                if (!destroyed.get() && !finishRequested && !deferred.isCompleted) {
+                    onLevel(0f)
+                    requestFinish()
+                }
+            }
+        }
 
-                    override fun onResults(results: Bundle?) {
-                        val finalText = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                            .orEmpty()
-                            .ifEmpty { latestPartial }
-                        deferred.complete(finalText)
-                    }
+        fun recordTranscriptProgress(combined: String) {
+            if (combined.isBlank()) return
+            initialWaitJob?.cancel()
+            if (combined != lastPreviewedText) {
+                lastPreviewedText = combined
+                onPreview(combined)
+            }
+            val comparable = comparableContent(combined)
+            if (comparable != lastComparableContent) {
+                lastComparableContent = comparable
+                val now = nowMs()
+                lastTranscriptChangeAtMs = now
+                lastSpeechActivityAtMs = now
+            }
+            ensurePostSpeechEndpointWatcher()
+        }
 
-                    override fun onError(error: Int) {
-                        if (destroyed.get()) return
-                        if (
-                            (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
-                            latestPartial.isNotBlank()
-                        ) {
-                            deferred.complete(latestPartial)
-                            return
-                        }
-                        if (
-                            allowFallbackOnError &&
-                            !receivedSpeech &&
-                            isFallbackEligibleError(error, hasAppRecordAudioPermission)
-                        ) {
-                            deferred.completeExceptionally(RetryableRecognitionFailure(error))
-                            return
-                        }
-                        deferred.completeExceptionally(
+        val recognitionIntent = buildSystemRecognitionIntent(
+            callingPackage = context.packageName,
+            language = language,
+            endpointSilenceMs = endpointSilenceMs,
+        )
+
+        fun startRound(recreateHandle: Boolean, delayMs: Long = 0L) {
+            if (destroyed.get() || finishRequested || deferred.isCompleted) return
+            restartJob?.cancel()
+            val startAction: () -> Unit = action@{
+                if (destroyed.get() || finishRequested || deferred.isCompleted) return@action
+                if (recreateHandle || activeHandle == null) {
+                    destroyActiveHandle()
+                }
+                val generation = ++activeGeneration
+                currentPartial = ""
+                currentRoundHasSpeech = false
+                val handle = activeHandle ?: try {
+                    recognizerFactory().also { activeHandle = it }
+                } catch (err: Throwable) {
+                    if (!hasAnyTranscript() && roundIndex == 0 && allowFallbackOnError) {
+                        failSession(RetryableRecognitionFailure(SpeechRecognizer.ERROR_CLIENT))
+                    } else if (hasAnyTranscript()) {
+                        completeWithTranscriptOrNoSpeech()
+                    } else {
+                        failSession(
                             mapSystemRecognitionError(
-                                error = error,
+                                error = SpeechRecognizer.ERROR_CLIENT,
                                 hasAppRecordAudioPermission = hasAppRecordAudioPermission,
-                                engineLabel = SystemSpeechRecognizer.resolveEngineLabel(context, component),
+                                engineLabel = engineLabel,
                             ),
                         )
                     }
-
-                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                },
-            )
-
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                )
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-                if (language.isNotBlank()) {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language)
+                    return@action
                 }
-                if (endpointSilenceMs > 0) {
-                    putExtra(
-                        RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                        endpointSilenceMs.toLong(),
-                    )
-                    putExtra(
-                        RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                        endpointSilenceMs.toLong(),
-                    )
+
+                handle.setRecognitionListener(
+                    object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            if (destroyed.get() || generation != activeGeneration) return
+                            busyRecoveryCount = 0
+                            if (!readyNotified) {
+                                readyNotified = true
+                                onReady()
+                            }
+                        }
+
+                        override fun onBeginningOfSpeech() {
+                            if (destroyed.get() || generation != activeGeneration) return
+                            currentRoundHasSpeech = true
+                            val now = nowMs()
+                            if (!hasAnyTranscript()) {
+                                lastPreSpeechVoiceAtMs = now
+                            } else {
+                                val cap = lastTranscriptChangeAtMs + MAX_RMS_SILENCE_EXTENSION_MS
+                                lastSpeechActivityAtMs = maxOf(lastSpeechActivityAtMs, minOf(now, cap))
+                            }
+                        }
+
+                        override fun onRmsChanged(rmsdB: Float) {
+                            if (destroyed.get() || generation != activeGeneration) return
+                            val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                            onLevel(normalized)
+                            if (normalized >= ACTIVE_VOICE_LEVEL_THRESHOLD) {
+                                currentRoundHasSpeech = true
+                                val now = nowMs()
+                                if (!hasAnyTranscript()) {
+                                    val preCap = sessionStartedAtMs + initialWaitMs
+                                    lastPreSpeechVoiceAtMs = maxOf(lastPreSpeechVoiceAtMs, minOf(now, preCap))
+                                } else {
+                                    val postCap = lastTranscriptChangeAtMs + MAX_RMS_SILENCE_EXTENSION_MS
+                                    lastSpeechActivityAtMs = maxOf(lastSpeechActivityAtMs, minOf(now, postCap))
+                                }
+                            }
+                        }
+
+                        override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+                        override fun onEndOfSpeech() {
+                            if (destroyed.get() || generation != activeGeneration) return
+                            onLevel(0f)
+                        }
+
+                        override fun onPartialResults(partialResults: Bundle?) {
+                            if (destroyed.get() || generation != activeGeneration) return
+                            val text = partialResults
+                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                ?.trim()
+                                .orEmpty()
+                            if (text.isNotEmpty()) {
+                                busyRecoveryCount = 0
+                                currentRoundHasSpeech = true
+                                currentPartial = text
+                                recordTranscriptProgress(combinedTranscript())
+                            }
+                        }
+
+                        override fun onResults(results: Bundle?) {
+                            if (destroyed.get() || generation != activeGeneration) return
+                            roundListening = false
+                            busyRecoveryCount = 0
+                            val segment = results
+                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                ?.trim()
+                                .orEmpty()
+                                .ifEmpty { currentPartial }
+                            currentPartial = ""
+                            currentRoundHasSpeech = false
+                            if (segment.isNotBlank()) {
+                                accumulatedText = joinTranscriptSegments(accumulatedText, segment)
+                                recordTranscriptProgress(accumulatedText)
+                            }
+
+                            if (finishRequested) {
+                                completeWithTranscriptOrNoSpeech()
+                                return
+                            }
+
+                            if (automaticEndpoint && accumulatedText.isNotBlank()) {
+                                val remainingSilence = (lastSpeechActivityAtMs + postSpeechSilenceMs) - nowMs()
+                                if (remainingSilence <= AUTO_ENDPOINT_COMPLETION_MARGIN_MS) {
+                                    completeWithTranscriptOrNoSpeech()
+                                } else {
+                                    ensurePostSpeechEndpointWatcher()
+                                    roundIndex++
+                                    startRound(recreateHandle = false, delayMs = ROUND_RESTART_DELAY_MS)
+                                }
+                                return
+                            }
+
+                            // 尚未识别到文字或处于手动连续听写模式：只要在等待窗口内就静默续听。
+                            if (!hasAnyTranscript() && nowMs() - sessionStartedAtMs >= initialWaitMs) {
+                                completeWithTranscriptOrNoSpeech()
+                                return
+                            }
+                            roundIndex++
+                            startRound(recreateHandle = false, delayMs = ROUND_RESTART_DELAY_MS)
+                        }
+
+                        override fun onError(error: Int) {
+                            if (destroyed.get() || generation != activeGeneration) return
+                            roundListening = false
+                            if (
+                                currentPartial.isNotBlank() &&
+                                (finishRequested ||
+                                    error == SpeechRecognizer.ERROR_NO_MATCH ||
+                                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                                    error == SpeechRecognizer.ERROR_CLIENT)
+                            ) {
+                                accumulatedText = joinTranscriptSegments(accumulatedText, currentPartial)
+                                currentPartial = ""
+                                recordTranscriptProgress(accumulatedText)
+                            } else {
+                                currentPartial = ""
+                            }
+                            currentRoundHasSpeech = false
+
+                            // 首轮且尚未开口时若遇到引擎不支持语言/无权限/无网络，立即切换回退引擎。
+                            if (
+                                allowFallbackOnError &&
+                                roundIndex == 0 &&
+                                !hasAnyTranscript() &&
+                                isFallbackEligibleError(error, hasAppRecordAudioPermission)
+                            ) {
+                                failSession(RetryableRecognitionFailure(error))
+                                return
+                            }
+
+                            if (finishRequested) {
+                                if (accumulatedText.isNotBlank()) {
+                                    completeWithTranscriptOrNoSpeech()
+                                } else {
+                                    failSession(
+                                        mapSystemRecognitionError(
+                                            error = error,
+                                            hasAppRecordAudioPermission = hasAppRecordAudioPermission,
+                                            engineLabel = engineLabel,
+                                        ),
+                                    )
+                                }
+                                return
+                            }
+
+                            if (
+                                error == SpeechRecognizer.ERROR_NO_MATCH ||
+                                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                            ) {
+                                if (accumulatedText.isNotBlank()) {
+                                    if (automaticEndpoint) {
+                                        val remainingSilence = (lastSpeechActivityAtMs + postSpeechSilenceMs) - nowMs()
+                                        if (remainingSilence <= AUTO_ENDPOINT_COMPLETION_MARGIN_MS) {
+                                            completeWithTranscriptOrNoSpeech()
+                                        } else {
+                                            ensurePostSpeechEndpointWatcher()
+                                            roundIndex++
+                                            startRound(recreateHandle = false, delayMs = ROUND_RESTART_DELAY_MS)
+                                        }
+                                    } else {
+                                        roundIndex++
+                                        startRound(recreateHandle = false, delayMs = ROUND_RESTART_DELAY_MS)
+                                    }
+                                    return
+                                }
+                                if (nowMs() - sessionStartedAtMs + ROUND_RESTART_DELAY_MS < initialWaitMs) {
+                                    roundIndex++
+                                    startRound(recreateHandle = false, delayMs = ROUND_RESTART_DELAY_MS)
+                                    return
+                                }
+                                failSession(
+                                    mapSystemRecognitionError(
+                                        error = error,
+                                        hasAppRecordAudioPermission = hasAppRecordAudioPermission,
+                                        engineLabel = engineLabel,
+                                    ),
+                                )
+                                return
+                            }
+
+                            // 续听轮次偶发引擎忙或服务解绑时，重建一次实例平滑恢复。
+                            if (
+                                roundIndex > 0 &&
+                                busyRecoveryCount < MAX_BUSY_RECOVERIES &&
+                                (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                                    error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+                                    error == SpeechRecognizer.ERROR_CLIENT)
+                            ) {
+                                busyRecoveryCount++
+                                roundIndex++
+                                startRound(recreateHandle = true, delayMs = BUSY_RECOVERY_DELAY_MS)
+                                return
+                            }
+
+                            if (accumulatedText.isNotBlank()) {
+                                completeWithTranscriptOrNoSpeech()
+                                return
+                            }
+
+                            failSession(
+                                mapSystemRecognitionError(
+                                    error = error,
+                                    hasAppRecordAudioPermission = hasAppRecordAudioPermission,
+                                    engineLabel = engineLabel,
+                                ),
+                            )
+                        }
+
+                        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                    },
+                )
+
+                try {
+                    roundListening = true
+                    handle.startListening(recognitionIntent)
+                } catch (_: Throwable) {
+                    roundListening = false
+                    if (accumulatedText.isNotBlank()) {
+                        completeWithTranscriptOrNoSpeech()
+                    } else {
+                        failSession(
+                            mapSystemRecognitionError(
+                                error = SpeechRecognizer.ERROR_CLIENT,
+                                hasAppRecordAudioPermission = hasAppRecordAudioPermission,
+                                engineLabel = engineLabel,
+                            ),
+                        )
+                    }
                 }
             }
-            created.startListening(intent)
+
+            if (delayMs <= 0L) {
+                startAction()
+            } else {
+                restartJob = launch {
+                    delay(delayMs)
+                    startAction()
+                }
+            }
         }
-        deferred.await()
-    } catch (cancel: CancellationException) {
-        throw cancel
-    } finally {
-        onRegisterSession(null)
-        withContext(Dispatchers.Main.immediate) {
-            destroyRecognizer()
+
+        onRegisterSession(
+            object : SystemRecognitionSession {
+                override fun finish() {
+                    requestFinish()
+                }
+
+                override fun cancel() {
+                    shutdownSession()
+                    deferred.cancel()
+                }
+            },
+        )
+
+        initialWaitJob = launch {
+            val waitInitial = (sessionStartedAtMs + initialWaitMs - nowMs()).coerceAtLeast(0L)
+            delay(waitInitial)
+            if (!hasAnyTranscript() && currentRoundHasSpeech) {
+                val grace = (lastPreSpeechVoiceAtMs + PRE_SPEECH_ACTIVE_GRACE_MS - nowMs())
+                    .coerceIn(0L, PRE_SPEECH_ACTIVE_GRACE_MS)
+                if (grace > 0L) delay(grace)
+            }
+            if (!destroyed.get() && !hasAnyTranscript() && !finishRequested && !deferred.isCompleted) {
+                onLevel(0f)
+                failSession(
+                    mapSystemRecognitionError(
+                        error = SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        hasAppRecordAudioPermission = hasAppRecordAudioPermission,
+                        engineLabel = engineLabel,
+                    ),
+                )
+            }
+        }
+
+        try {
+            startRound(recreateHandle = false, delayMs = 0L)
+            deferred.await()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } finally {
+            onRegisterSession(null)
+            shutdownSession()
         }
     }
 }
+
+internal fun buildSystemRecognitionIntent(
+    callingPackage: String,
+    language: String,
+    endpointSilenceMs: Int,
+): Intent {
+    val automaticEndpoint = endpointSilenceMs > 0
+    // 绝不能把 1~2 秒的自动发送静音时长直接传给底层 SpeechRecognizer，否则 Google / 系统引擎会把开口前等待也掐成 2 秒。
+    // 底层统一申请宽裕单轮静音窗口以减少重启与提示音，真正的开口后自动发送断句由应用层精确计时。
+    val recognizerMinLengthMs = if (automaticEndpoint) 20_000L else 45_000L
+    val recognizerCompleteSilenceMs = if (automaticEndpoint) {
+        maxOf(endpointSilenceMs.toLong() + 8_000L, 10_000L)
+    } else {
+        15_000L
+    }
+    val recognizerPossiblyCompleteSilenceMs = if (automaticEndpoint) {
+        maxOf(endpointSilenceMs.toLong() + 6_000L, 8_000L)
+    } else {
+        10_000L
+    }
+    return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(
+            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+        )
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, callingPackage)
+        if (language.isNotBlank()) {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language)
+        }
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, recognizerMinLengthMs)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, recognizerCompleteSilenceMs)
+        putExtra(
+            RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+            recognizerPossiblyCompleteSilenceMs,
+        )
+    }
+}
+
+internal fun joinTranscriptSegments(accumulated: String, next: String): String {
+    val left = accumulated.trim()
+    val right = next.trim()
+    if (left.isEmpty()) return right
+    if (right.isEmpty()) return left
+    val leftLast = left.last()
+    val rightFirst = right.first()
+    if (isSentencePunctuation(leftLast) || isSentencePunctuation(rightFirst)) {
+        return "$left$right"
+    }
+    if (leftLast.isAsciiWordChar() && rightFirst.isAsciiWordChar()) {
+        return "$left $right"
+    }
+    return if (left.length >= 2 && isCjkChar(leftLast) && isCjkChar(rightFirst)) {
+        "$left，$right"
+    } else {
+        "$left$right"
+    }
+}
+
+private fun comparableContent(text: String): String =
+    text.filter { it.isLetterOrDigit() }
+
+private fun Char.isAsciiWordChar(): Boolean =
+    (this in 'a'..'z') || (this in 'A'..'Z') || (this in '0'..'9')
+
+private fun isCjkChar(ch: Char): Boolean =
+    Character.UnicodeScript.of(ch.code) == Character.UnicodeScript.HAN
+
+private fun isSentencePunctuation(ch: Char): Boolean =
+    ch in "，。！？、；：,.!?;:…—"
 
 internal fun normalizeRecognitionLanguage(
     raw: String,
@@ -311,6 +765,8 @@ internal fun isFallbackEligibleError(
     SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
     SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
     SpeechRecognizer.ERROR_CLIENT,
+    SpeechRecognizer.ERROR_NETWORK,
+    SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
     -> true
     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> hasAppRecordAudioPermission
     else -> false
@@ -373,4 +829,16 @@ internal fun mapSystemRecognitionError(
 }
 
 private const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
-private const val SYSTEM_ASR_TIMEOUT_MS = 90_000L
+internal const val SYSTEM_ASR_TIMEOUT_MS = 120_000L
+internal const val INITIAL_AUTO_ENDPOINT_WAIT_MS = 15_000L
+internal const val INITIAL_MANUAL_WAIT_MS = 60_000L
+private const val MIN_POST_SPEECH_SILENCE_MS = 1_200L
+private const val POST_SPEECH_LATENCY_BUFFER_MS = 450L
+private const val AUTO_ENDPOINT_COMPLETION_MARGIN_MS = 150L
+private const val PRE_SPEECH_ACTIVE_GRACE_MS = 2_500L
+private const val MAX_RMS_SILENCE_EXTENSION_MS = 2_500L
+private const val ACTIVE_VOICE_LEVEL_THRESHOLD = 0.55f
+private const val ROUND_RESTART_DELAY_MS = 100L
+private const val BUSY_RECOVERY_DELAY_MS = 240L
+private const val FINISH_STOP_FLUSH_TIMEOUT_MS = 1_500L
+private const val MAX_BUSY_RECOVERIES = 2
