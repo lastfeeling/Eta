@@ -86,6 +86,15 @@
   <string name="provider_i18n_type_subscription">%1$s (訂閱)</string>
   <string name="provider_i18n_subscription_not_signed_in">尚未登入帳號 · 點擊進入登入</string>
   <string name="provider_i18n_base_url_unset">尚未填寫 Base URL</string>
+  <string name="provider_i18n_status_enabled">已啟用</string>
+  <string name="provider_i18n_status_disabled">已停用</string>
+  <string name="provider_i18n_action_set_active">設為目前</string>
+  <string name="provider_i18n_action_enable">啟用</string>
+  <string name="provider_i18n_action_disable">停用</string>
+  <string name="provider_i18n_action_more">更多操作</string>
+  <string name="provider_i18n_empty_hint">點擊右上角「+」新增 OpenAI、Gemini、Claude 或 ChatGPT / Grok 訂閱</string>
+  <string name="provider_i18n_drag_to_reorder_hint">長按卡片可上下拖曳排序</string>
+  <string name="provider_i18n_models_batch_manage">批次刪除</string>
   <string name="provider_i18n_add_chatgpt_sub_summary">登入 ChatGPT Plus / Pro / Team 帳號，直接使用訂閱額度</string>
   <string name="provider_i18n_add_grok_sub_summary">登入 SuperGrok 帳號，直接使用訂閱額度</string>
   <string name="provider_i18n_add_openai_api_summary">官方介面或任意 OpenAI 相容中轉（Chat / Responses）</string>

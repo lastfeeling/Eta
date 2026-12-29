@@ -88,6 +88,15 @@
   <string name="provider_i18n_type_subscription">%1$s (Subscription)</string>
   <string name="provider_i18n_subscription_not_signed_in">Not signed in · Tap to sign in</string>
   <string name="provider_i18n_base_url_unset">Base URL not set</string>
+  <string name="provider_i18n_status_enabled">Enabled</string>
+  <string name="provider_i18n_status_disabled">Disabled</string>
+  <string name="provider_i18n_action_set_active">Set as active</string>
+  <string name="provider_i18n_action_enable">Enable</string>
+  <string name="provider_i18n_action_disable">Disable</string>
+  <string name="provider_i18n_action_more">More actions</string>
+  <string name="provider_i18n_empty_hint">Tap + in the top right to add OpenAI, Gemini, Claude, or ChatGPT / Grok subscriptions</string>
+  <string name="provider_i18n_drag_to_reorder_hint">Long press and drag any card up or down to reorder</string>
+  <string name="provider_i18n_models_batch_manage">Batch delete</string>
   <string name="provider_i18n_add_chatgpt_sub_summary">Sign in with your ChatGPT Plus / Pro / Team account to use subscription quota</string>
   <string name="provider_i18n_add_grok_sub_summary">Sign in with your SuperGrok account to use subscription quota</string>
   <string name="provider_i18n_add_openai_api_summary">Official OpenAI API or any OpenAI-compatible relay (Chat / Responses)</string>

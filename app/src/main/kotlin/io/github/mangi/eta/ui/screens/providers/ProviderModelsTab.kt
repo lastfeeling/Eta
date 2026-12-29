@@ -5,6 +5,8 @@ package io.github.mangi.eta.ui.screens.providers
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -12,9 +14,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +40,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +57,9 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -70,7 +75,6 @@ import io.github.mangi.eta.data.repository.ModelRepository
 import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.components.DialogActions
-import io.github.mangi.eta.ui.components.PreferenceGroupItem
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.captureGlassBackdrop
@@ -130,6 +134,12 @@ internal fun filterProviderModels(models: List<Model>, query: String): List<Mode
         .filter { model -> search.matches(model.displayName, model.modelId) }
 }
 
+// 顶部固定占位项：actions (0)、model_search (1)、models_title (2)，首个模型项索引恒为 3。
+private const val MODELS_FIRST_ITEM_INDEX = 3
+private val ModelCardShape = RoundedCornerShape(16.dp)
+
+private fun modelRowKey(model: Model): String = "model:${model.id}"
+
 @Composable
 internal fun ProviderModelsTab(
     provider: ProviderSetting,
@@ -148,14 +158,78 @@ internal fun ProviderModelsTab(
     var message by remember { mutableStateOf<String?>(null) }
     var selectionMode by remember(provider.id) { mutableStateOf(false) }
     // 退出多选时不清空已选集合：编辑栏和删除按钮还在退场动画里，清空会让数量闪成 0。
-    // 下次进入多选会整体替换为当次长按的模型，旧集合不会带进新一轮选择。
+    // 下次进入多选时会重置为空集合，旧选择不会带进新一轮。
     var selectedModelIds by remember(provider.id) { mutableStateOf(setOf<String>()) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
     var modelSearchQuery by remember(provider.id) { mutableStateOf("") }
     var pendingImport by remember(provider.id) { mutableStateOf<RemoteModelImport?>(null) }
     val normalizedModelSearchQuery = modelSearchQuery.trim()
-    val filteredModels = remember(provider.models, modelSearchQuery) {
-        filterProviderModels(provider.models, modelSearchQuery)
+    val sortedModels = remember(provider.models) { provider.models.sortedBy { it.sortOrder } }
+    var orderedModels by remember(provider.id) { mutableStateOf(sortedModels) }
+    var pendingOrderIds by remember(provider.id) { mutableStateOf<List<String>?>(null) }
+    val modelKeyOf: (Model) -> Any = remember { ::modelRowKey }
+    val persistModelOrder: (List<Model>) -> Unit = { next ->
+        val ids = next.map(Model::id)
+        pendingOrderIds = ids
+        scope.launch {
+            try {
+                ModelRepository.reorderModels(provider.id, ids)
+                RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (throwable: Throwable) {
+                if (pendingOrderIds == ids) pendingOrderIds = null
+                message = context.getString(
+                    R.string.provider_error,
+                    throwable.message ?: context.getString(R.string.provider_save_failed),
+                )
+            }
+        }
+    }
+    val reorderState = rememberLongPressReorderState(
+        listState = listState,
+        items = orderedModels,
+        keyOf = modelKeyOf,
+        firstItemIndex = MODELS_FIRST_ITEM_INDEX,
+        onMove = { from, to -> orderedModels = moveListItem(orderedModels, from, to) },
+        onDragEnd = { persistModelOrder(orderedModels) },
+    )
+    LaunchedEffect(sortedModels, reorderState.isDragging, pendingOrderIds) {
+        if (reorderState.isDragging) return@LaunchedEffect
+        val pending = pendingOrderIds
+        if (pending != null) {
+            val incomingIds = sortedModels.map(Model::id)
+            if (incomingIds == pending) {
+                pendingOrderIds = null
+                orderedModels = sortedModels
+            } else if (incomingIds.toSet() != pending.toSet()) {
+                pendingOrderIds = null
+                orderedModels = sortedModels
+            } else {
+                val byId = sortedModels.associateBy(Model::id)
+                orderedModels = pending.mapNotNull { byId[it] }
+            }
+        } else {
+            orderedModels = sortedModels
+        }
+    }
+    val displayedModels = remember(orderedModels, modelSearchQuery) {
+        if (modelSearchQuery.isBlank()) {
+            orderedModels
+        } else {
+            filterProviderModels(orderedModels, modelSearchQuery)
+        }
+    }
+    val canDragReorder = !selectionMode &&
+        normalizedModelSearchQuery.isBlank() &&
+        orderedModels.size > 1 &&
+        !isFetching &&
+        !isMutatingModel
+    LaunchedEffect(provider.id) {
+        reorderState.reset()
+    }
+    LaunchedEffect(canDragReorder) {
+        if (!canDragReorder) reorderState.reset()
     }
 
     val selectionBackState = rememberNavigationEventState(NavigationEventInfo.None)
@@ -233,7 +307,7 @@ internal fun ProviderModelsTab(
     } else {
         stringResource(
             R.string.provider_model_list_matches,
-            filteredModels.size,
+            displayedModels.size,
             provider.models.size,
         )
     }
@@ -309,7 +383,7 @@ internal fun ProviderModelsTab(
                 )
             }
 
-            if (provider.models.isEmpty() || filteredModels.isEmpty()) {
+            if (provider.models.isEmpty() || displayedModels.isEmpty()) {
                 item(key = "models_empty", contentType = "empty") {
                     ProviderSection(
                         title = modelListTitle,
@@ -335,7 +409,7 @@ internal fun ProviderModelsTab(
             } else {
                 item(key = "models_title", contentType = "section_title") {
                     if (selectionMode) {
-                        val visibleIds = filteredModels.mapTo(mutableSetOf()) { it.id }
+                        val visibleIds = displayedModels.mapTo(mutableSetOf()) { it.id }
                         val allVisibleSelected = visibleIds.isNotEmpty() && selectedModelIds.containsAll(visibleIds)
                         val selectedTitle = pluralStringResource(
                             R.plurals.provider_models_selected,
@@ -370,27 +444,84 @@ internal fun ProviderModelsTab(
                             )
                         }
                     } else {
-                        SmallTitle(modelListTitle)
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SmallTitle(
+                                    text = modelListTitle,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (provider.models.isNotEmpty()) {
+                                    SelectionHeaderAction(
+                                        text = stringResource(R.string.provider_i18n_models_batch_manage),
+                                        color = MiuixTheme.colorScheme.primary,
+                                        enabled = !isFetching && !isMutatingModel && !reorderState.isDragging,
+                                        onClick = {
+                                            selectedModelIds = emptySet()
+                                            selectionMode = true
+                                        },
+                                    )
+                                }
+                            }
+                            if (canDragReorder) {
+                                Text(
+                                    text = stringResource(R.string.provider_i18n_drag_to_reorder_hint),
+                                    style = MiuixTheme.textStyles.footnote2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier
+                                        .padding(horizontal = 24.dp)
+                                        .padding(bottom = 4.dp),
+                                )
+                            }
+                        }
                     }
                 }
                 itemsIndexed(
-                    items = filteredModels,
-                    key = { _, model -> "model:${model.id}" },
+                    items = displayedModels,
+                    key = { _, model -> modelRowKey(model) },
                     contentType = { _, _ -> "model" },
-                ) { index, model ->
-                    PreferenceGroupItem(
-                        isFirst = index == 0,
-                        isLast = index == filteredModels.lastIndex,
+                ) { _, model ->
+                    val modelKey = modelRowKey(model)
+                    val isDraggingOrSettling = reorderState.isItemDraggingOrSettling(modelKey)
+                    val placementSpec = if (canDragReorder && !isDraggingOrSettling) {
+                        spring<IntOffset>(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        )
+                    } else {
+                        null
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(if (isDraggingOrSettling) 1f else 0f)
+                            .animateItem(
+                                fadeInSpec = null,
+                                fadeOutSpec = null,
+                                placementSpec = placementSpec,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .longPressReorderItem(
+                                state = reorderState,
+                                key = modelKey,
+                                enabled = canDragReorder,
+                                dragShape = ModelCardShape,
+                            ),
                     ) {
-                        ModelListItem(
+                        ModelCard(
                             model = model,
                             protocolBadge = model.effectiveApiProtocolOverride
                                 ?.takeIf { allowProtocolOverride && it != providerProtocol }
                                 ?.shortLabel,
-                            enabled = !isFetching,
+                            enabled = !isFetching && !isMutatingModel,
                             isSelected = model.id == selectedModelId,
                             selectionMode = selectionMode,
                             checked = model.id in selectedModelIds,
+                            isAnyDragging = reorderState.isDragging,
                             onToggleChecked = {
                                 selectedModelIds = if (model.id in selectedModelIds) {
                                     selectedModelIds - model.id
@@ -398,14 +529,13 @@ internal fun ProviderModelsTab(
                                     selectedModelIds + model.id
                                 }
                             },
-                            onEnterSelection = {
-                                selectionMode = true
-                                selectedModelIds = setOf(model.id)
-                            },
                             onEdit = {
-                                onNavigate(AppRoute.ModelEditor(providerId = provider.id, modelId = model.id))
+                                if (!reorderState.isDragging) {
+                                    onNavigate(AppRoute.ModelEditor(providerId = provider.id, modelId = model.id))
+                                }
                             },
                             onSetCurrent = {
+                                if (reorderState.isItemDraggingOrSettling(modelKey)) return@ModelCard
                                 scope.launch {
                                     try {
                                         RuntimeConfigRepository.setSelectedModelId(model.id)
@@ -630,32 +760,50 @@ private fun ModelDeleteBar(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ModelListItem(
+private fun ModelCard(
     model: Model,
     protocolBadge: String?,
     enabled: Boolean,
     isSelected: Boolean,
     selectionMode: Boolean,
     checked: Boolean,
+    isAnyDragging: Boolean,
     onToggleChecked: () -> Unit,
-    onEnterSelection: () -> Unit,
     onEdit: () -> Unit,
     onSetCurrent: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val showPrimaryBorder = (isSelected && !selectionMode) || (selectionMode && checked)
+    val contextTag = model.effectiveContextWindow?.let { contextWindow ->
+        stringResource(
+            R.string.provider_context_tag,
+            formatCompactTokenCount(contextWindow),
+        )
+    } ?: stringResource(R.string.page_context_unknown_b6ae7b)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .combinedClickable(
-                enabled = enabled,
-                onClick = if (selectionMode) onToggleChecked else onSetCurrent,
-                onLongClick = {
-                    if (selectionMode) onToggleChecked() else onEnterSelection()
+            .clip(ModelCardShape)
+            .background(MiuixTheme.colorScheme.surfaceContainer)
+            .then(
+                if (showPrimaryBorder) {
+                    Modifier.border(1.dp, MiuixTheme.colorScheme.primary, ModelCardShape)
+                } else {
+                    Modifier
                 },
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .clickable(
+                enabled = enabled,
+                onClick = if (selectionMode) onToggleChecked else onSetCurrent,
+            )
+            .padding(
+                start = 16.dp,
+                top = 12.dp,
+                end = if (selectionMode) 16.dp else 8.dp,
+                bottom = 12.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -684,11 +832,21 @@ private fun ModelListItem(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(top = 6.dp),
             ) {
-                capabilityTags(model, protocolBadge).forEach { tag ->
-                    TagChip(text = tag)
+                protocolBadge?.let { badge ->
+                    TagChip(text = badge, tone = TagChipTone.Normal)
+                }
+                TagChip(text = contextTag, tone = TagChipTone.Info)
+                if (model.supportsReasoning) {
+                    TagChip(
+                        text = stringResource(R.string.page_support_thinking_5b9e4c),
+                        tone = TagChipTone.Success,
+                    )
                 }
                 if (isSelected) {
-                    TagChip(text = stringResource(R.string.ui_current_25e74d), tone = TagChipTone.Emphasized)
+                    TagChip(
+                        text = stringResource(R.string.ui_current_25e74d),
+                        tone = TagChipTone.Emphasized,
+                    )
                 }
             }
         }
@@ -700,7 +858,7 @@ private fun ModelListItem(
                 enabled = enabled,
             )
         } else {
-            IconButton(onClick = onEdit, enabled = enabled) {
+            IconButton(onClick = onEdit, enabled = enabled && !isAnyDragging) {
                 Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.Tune),
                     contentDescription = stringResource(R.string.ui_edit_model_parameters_ba4864),
@@ -710,18 +868,4 @@ private fun ModelListItem(
             }
         }
     }
-}
-
-@Composable
-private fun capabilityTags(model: Model, protocolBadge: String?): List<String> = buildList {
-    protocolBadge?.let(::add)
-    add(
-        model.effectiveContextWindow?.let { contextWindow ->
-            stringResource(
-                R.string.provider_context_tag,
-                formatCompactTokenCount(contextWindow),
-            )
-        } ?: stringResource(R.string.page_context_unknown_b6ae7b)
-    )
-    if (model.supportsReasoning) add(stringResource(R.string.page_support_thinking_5b9e4c))
 }

@@ -41,7 +41,6 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.glassOverlayFieldBackgroundColor
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -49,6 +48,17 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Router
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private val SheetGroupCardShape = RoundedCornerShape(20.dp)
+
+private data class AddProviderOption(
+    val title: String,
+    val badge: String,
+    val badgeTone: TagChipTone,
+    val summary: String,
+    val template: ProviderAddTemplate,
+    @param:DrawableRes val logoRes: Int? = null,
+)
 
 @Composable
 internal fun AddProviderSheet(
@@ -78,6 +88,55 @@ internal fun AddProviderSheet(
         val subscriptionBadge = stringResource(R.string.provider_i18n_subscription_badge)
         val cardColor = glassOverlayFieldBackgroundColor()
         val dividerColor = MiuixTheme.colorScheme.dividerLine
+        val options = listOf(
+            AddProviderOption(
+                title = "OpenAI",
+                badge = "API Key",
+                badgeTone = TagChipTone.Info,
+                summary = stringResource(R.string.provider_i18n_add_openai_api_summary),
+                template = ProviderAddTemplate.OPENAI_API_KEY,
+                logoRes = R.drawable.provider_logo_openai,
+            ),
+            AddProviderOption(
+                title = "Google Gemini",
+                badge = "API Key",
+                badgeTone = TagChipTone.Info,
+                summary = stringResource(R.string.provider_i18n_add_gemini_api_summary),
+                template = ProviderAddTemplate.GEMINI_API_KEY,
+                logoRes = R.drawable.model_logo_gemini,
+            ),
+            AddProviderOption(
+                title = "Anthropic Claude",
+                badge = "API Key",
+                badgeTone = TagChipTone.Info,
+                summary = stringResource(R.string.provider_i18n_add_claude_api_summary),
+                template = ProviderAddTemplate.CLAUDE_API_KEY,
+                logoRes = R.drawable.provider_logo_anthropic,
+            ),
+            AddProviderOption(
+                title = "ChatGPT",
+                badge = subscriptionBadge,
+                badgeTone = TagChipTone.Emphasized,
+                summary = stringResource(R.string.provider_i18n_add_chatgpt_sub_summary),
+                template = ProviderAddTemplate.CHATGPT_SUBSCRIPTION,
+                logoRes = R.drawable.provider_logo_openai,
+            ),
+            AddProviderOption(
+                title = "Grok",
+                badge = subscriptionBadge,
+                badgeTone = TagChipTone.Emphasized,
+                summary = stringResource(R.string.provider_i18n_add_grok_sub_summary),
+                template = ProviderAddTemplate.GROK_SUBSCRIPTION,
+                logoRes = R.drawable.model_logo_grok,
+            ),
+            AddProviderOption(
+                title = stringResource(R.string.provider_i18n_add_custom_api_title),
+                badge = "API Key",
+                badgeTone = TagChipTone.Info,
+                summary = stringResource(R.string.provider_i18n_add_custom_summary),
+                template = ProviderAddTemplate.CUSTOM_API_KEY,
+            ),
+        )
 
         Column(
             modifier = Modifier
@@ -85,109 +144,36 @@ internal fun AddProviderSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(innerPadding)
                 .navigationBarsPadding()
-                .padding(bottom = 16.dp),
+                .padding(horizontal = 16.dp)
+                .padding(top = 4.dp, bottom = 16.dp),
         ) {
-            SmallTitle(text = stringResource(R.string.provider_i18n_add_group_subscription))
-            SheetGroupCard(backgroundColor = cardColor) {
-                TemplateOptionRow(
-                    title = "ChatGPT",
-                    badge = subscriptionBadge,
-                    emphasizedBadge = true,
-                    summary = stringResource(R.string.provider_i18n_add_chatgpt_sub_summary),
-                    logoRes = R.drawable.provider_logo_openai,
-                    chevronPainter = chevronPainter,
-                    onClick = { onSelectTemplate(ProviderAddTemplate.CHATGPT_SUBSCRIPTION) },
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 62.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = dividerColor,
-                )
-                TemplateOptionRow(
-                    title = "Grok",
-                    badge = subscriptionBadge,
-                    emphasizedBadge = true,
-                    summary = stringResource(R.string.provider_i18n_add_grok_sub_summary),
-                    logoRes = R.drawable.model_logo_grok,
-                    chevronPainter = chevronPainter,
-                    onClick = { onSelectTemplate(ProviderAddTemplate.GROK_SUBSCRIPTION) },
-                )
-            }
-
-            SmallTitle(text = stringResource(R.string.provider_i18n_add_group_api_key))
-            SheetGroupCard(backgroundColor = cardColor) {
-                TemplateOptionRow(
-                    title = "OpenAI",
-                    badge = "API Key",
-                    emphasizedBadge = false,
-                    summary = stringResource(R.string.provider_i18n_add_openai_api_summary),
-                    logoRes = R.drawable.provider_logo_openai,
-                    chevronPainter = chevronPainter,
-                    onClick = { onSelectTemplate(ProviderAddTemplate.OPENAI_API_KEY) },
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 62.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = dividerColor,
-                )
-                TemplateOptionRow(
-                    title = "Google Gemini",
-                    badge = "API Key",
-                    emphasizedBadge = false,
-                    summary = stringResource(R.string.provider_i18n_add_gemini_api_summary),
-                    logoRes = R.drawable.model_logo_gemini,
-                    chevronPainter = chevronPainter,
-                    onClick = { onSelectTemplate(ProviderAddTemplate.GEMINI_API_KEY) },
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 62.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = dividerColor,
-                )
-                TemplateOptionRow(
-                    title = "Anthropic Claude",
-                    badge = "API Key",
-                    emphasizedBadge = false,
-                    summary = stringResource(R.string.provider_i18n_add_claude_api_summary),
-                    logoRes = R.drawable.provider_logo_anthropic,
-                    chevronPainter = chevronPainter,
-                    onClick = { onSelectTemplate(ProviderAddTemplate.CLAUDE_API_KEY) },
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 62.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = dividerColor,
-                )
-                TemplateOptionRow(
-                    title = stringResource(R.string.provider_i18n_add_custom_api_title),
-                    badge = "API Key",
-                    emphasizedBadge = false,
-                    summary = stringResource(R.string.provider_i18n_add_custom_summary),
-                    symbolPainter = routerPainter,
-                    chevronPainter = chevronPainter,
-                    onClick = { onSelectTemplate(ProviderAddTemplate.CUSTOM_API_KEY) },
-                )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(SheetGroupCardShape)
+                    .background(cardColor),
+            ) {
+                options.forEachIndexed { index, option ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                            thickness = 0.5.dp,
+                            color = dividerColor,
+                        )
+                    }
+                    TemplateOptionRow(
+                        title = option.title,
+                        summary = option.summary,
+                        badge = option.badge,
+                        badgeTone = option.badgeTone,
+                        logoRes = option.logoRes,
+                        fallbackSymbolPainter = routerPainter,
+                        chevronPainter = chevronPainter,
+                        onClick = { onSelectTemplate(option.template) },
+                    )
+                }
             }
         }
-    }
-}
-
-private val SheetGroupCardShape = RoundedCornerShape(18.dp)
-
-@Composable
-private fun SheetGroupCard(
-    backgroundColor: androidx.compose.ui.graphics.Color,
-    content: @Composable () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 8.dp)
-            .clip(SheetGroupCardShape)
-            .background(backgroundColor),
-    ) {
-        content()
     }
 }
 
@@ -196,9 +182,9 @@ private fun TemplateOptionRow(
     title: String,
     summary: String,
     badge: String,
-    emphasizedBadge: Boolean,
+    badgeTone: TagChipTone,
     @DrawableRes logoRes: Int? = null,
-    symbolPainter: Painter? = null,
+    fallbackSymbolPainter: Painter,
     chevronPainter: Painter,
     onClick: () -> Unit,
 ) {
@@ -206,56 +192,63 @@ private fun TemplateOptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        when {
-            logoRes != null -> Image(
+        if (logoRes != null) {
+            Image(
                 painter = painterResource(logoRes),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(40.dp)
                     .clip(CircleShape),
             )
-            symbolPainter != null -> Box(
-                modifier = Modifier.size(32.dp),
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MiuixTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = symbolPainter,
+                    painter = fallbackSymbolPainter,
                     contentDescription = null,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                     tint = MiuixTheme.colorScheme.primary,
                 )
             }
         }
         Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = title,
                     style = MiuixTheme.textStyles.headline1,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 TagChip(
                     text = badge,
-                    tone = if (emphasizedBadge) TagChipTone.Emphasized else TagChipTone.Normal,
+                    tone = badgeTone,
                 )
             }
             Text(
                 text = summary,
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
             )
         }
         Spacer(modifier = Modifier.width(8.dp))

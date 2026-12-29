@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.screens.providers
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,9 +19,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
+import io.github.mangi.eta.ui.components.StatusSuccess
+import io.github.mangi.eta.ui.components.StatusWarning
 import io.github.mangi.eta.ui.components.providerBrandLogoRes as sharedProviderBrandLogoRes
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -118,9 +123,44 @@ internal fun ProviderIcon(
     }
 }
 
-internal enum class TagChipTone { Normal, Emphasized }
+/** RikkaHub 风格的圆形厂商头像，用于提供商卡片与添加模板列表。 */
+@Composable
+internal fun ProviderAvatar(
+    provider: ProviderSetting,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+) {
+    val logo = providerDisplayBrandLogoRes(provider)
+    if (logo != null) {
+        Image(
+            painter = painterResource(logo),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape),
+        )
+        return
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(MiuixTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Router),
+            contentDescription = null,
+            modifier = Modifier.size(size * 0.54f),
+            tint = MiuixTheme.colorScheme.primary,
+        )
+    }
+}
 
-/** 小胶囊标签，用于能力标签与状态标记。 */
+internal enum class TagChipTone { Normal, Emphasized, Success, Warning, Info }
+
+/** RikkaHub 风格小胶囊标签，用于启用状态、模型数量、协议与能力标记。 */
 @Composable
 internal fun TagChip(
     text: String,
@@ -140,6 +180,21 @@ internal fun TagChip(
             foreground = MiuixTheme.colorScheme.onTertiaryContainer
             weight = FontWeight.Medium
         }
+        TagChipTone.Success -> {
+            background = StatusSuccess.copy(alpha = 0.14f)
+            foreground = StatusSuccess
+            weight = FontWeight.Medium
+        }
+        TagChipTone.Warning -> {
+            background = StatusWarning.copy(alpha = 0.16f)
+            foreground = StatusWarning
+            weight = FontWeight.Medium
+        }
+        TagChipTone.Info -> {
+            background = MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)
+            foreground = MiuixTheme.colorScheme.primary
+            weight = FontWeight.Medium
+        }
     }
     Text(
         text = text,
@@ -147,7 +202,8 @@ internal fun TagChip(
         fontWeight = weight,
         color = foreground,
         modifier = Modifier
-            .squircleSurface(color = background, cornerRadius = 6.dp)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .clip(RoundedCornerShape(50))
+            .background(background)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }

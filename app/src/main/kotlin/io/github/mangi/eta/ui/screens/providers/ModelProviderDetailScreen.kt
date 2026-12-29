@@ -2,21 +2,36 @@
 
 package io.github.mangi.eta.ui.screens.providers
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -30,10 +45,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.EtaApp
@@ -54,13 +72,14 @@ import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.components.DialogActions
-import io.github.mangi.eta.ui.components.PageBottomSpacer
 import io.github.mangi.eta.ui.components.PageScaffold
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusSuccess
+import io.github.mangi.eta.ui.components.captureGlassBackdrop
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
+import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.navigation.AppRoute
 import io.github.mangi.eta.ui.navigation.NewProviderType
@@ -69,8 +88,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -78,11 +99,18 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbarDefaults
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -187,6 +215,9 @@ internal fun ModelProviderDetailScreen(
 
     val pagerState = rememberPagerState(initialPage = currentTab, pageCount = { if (isNew) 1 else tabs.size })
     val currentPage by remember { derivedStateOf { pagerState.currentPage } }
+    LaunchedEffect(currentPage) {
+        currentTab = currentPage
+    }
     val configListState = rememberLazyListState()
     val modelsListState = rememberLazyListState()
     val configTopBarState = rememberTopAppBarState()
@@ -253,7 +284,7 @@ internal fun ModelProviderDetailScreen(
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
-                    userScrollEnabled = false,
+                    userScrollEnabled = true,
                     beyondViewportPageCount = 0,
                     key = { it },
                 ) { page ->
@@ -302,13 +333,18 @@ private fun ProviderConfigTab(
     onDeleted: () -> Unit,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val tabBackdrop = rememberGlassBackdrop()
     var headersExpanded by rememberSaveable { mutableStateOf(false) }
     var customBodyExpanded by rememberSaveable { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var testStatus by remember { mutableStateOf<String?>(null) }
+    var latestFeedbackIsTest by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var isWorking by remember { mutableStateOf(false) }
+    var isTesting by remember { mutableStateOf(false) }
     var creationCommitted by remember { mutableStateOf(false) }
     var pendingAutoLogin by remember { mutableStateOf(false) }
     var loginInProgress by rememberSaveable(provider.id) { mutableStateOf(false) }
@@ -316,6 +352,18 @@ private fun ProviderConfigTab(
     val loginStore = remember(provider.id, scope) { ProviderLoginStore(provider.id, scope) }
     val loginState by loginStore.state.collectAsStateWithLifecycle()
     var browserError by remember(loginState.prompt) { mutableStateOf<String?>(null) }
+    val isBusy = isWorking || isTesting || loginState.isBusy
+    val failPrefix = stringResource(R.string.page_fail_3e3c80)
+    val hasBuiltInPreset = remember(provider.id) { BuiltinProviders.providerById(provider.id) != null }
+    val saveText = stringResource(
+        when {
+            isWorking -> R.string.page_saving_d70d42
+            creationCommitted -> R.string.page_created_62cfc5
+            isNew -> R.string.page_create_fcbd09
+            else -> R.string.page_save_configuration_817af1
+        },
+    )
+    val activeFeedback = if (latestFeedbackIsTest) testStatus ?: status else status ?: testStatus
     val openBrowser: () -> Unit = {
         loginState.prompt?.let { browserError = openProviderAccountLink(context, it.authorizationUrl) }
     }
@@ -341,11 +389,12 @@ private fun ProviderConfigTab(
     }
     val onTestConnection: () -> Unit = {
         val validationError = validateProviderDraft(context, draft)
+        latestFeedbackIsTest = true
         if (validationError != null) {
             testStatus = context.getString(R.string.provider_error, validationError)
         } else {
             scope.launch {
-                isWorking = true
+                isTesting = true
                 testStatus = context.getString(R.string.page_testing_f43705)
                 try {
                     testStatus = testConnection(
@@ -353,13 +402,14 @@ private fun ProviderConfigTab(
                         draft.toProvider(provider),
                     )
                 } finally {
-                    isWorking = false
+                    isTesting = false
                 }
             }
         }
     }
     val onSaveOrCreate: () -> Unit = {
         val validationError = validateProviderDraft(context, draft)
+        latestFeedbackIsTest = false
         if (validationError != null) {
             status = context.getString(R.string.provider_error, validationError)
         } else {
@@ -420,175 +470,223 @@ private fun ProviderConfigTab(
     val onOverscrollChanged: (Float) -> Unit = remember(scrollState) {
         { scrollState?.overscrollOffset = it }
     }
-    LazyColumn(
-        state = listState,
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .imePadding()
-            .scrollEndHaptic()
-            .overScrollVertical(onOffsetChanged = onOverscrollChanged)
-            .then(if (nestedScrollConnection != null) Modifier.nestedScroll(nestedScrollConnection) else Modifier),
-        contentPadding = PaddingValues(
-            start = contentSidePadding,
-            top = contentTopPadding,
-            end = contentSidePadding,
-        ),
-        overscrollEffect = null,
+            .imePadding(),
     ) {
-        item(key = "connection") {
-            ProviderSection(title = stringResource(R.string.ui_connection_configuration_7d057b)) {
-                ProviderConnectionFields(
-                    provider = provider,
-                    isNew = isNew,
-                    draft = draft,
-                    onDraftChange = onDraftChange,
-                    loginState = loginState,
-                    enabled = !isWorking && !loginState.isBusy,
-                    browserError = browserError,
-                    onOpenBrowser = openBrowser,
-                    onManageUsage = { browserError = openProviderAccountLink(context, "https://chatgpt.com/codex/settings/usage") },
-                    onLogin = {
-                        val validationError = validateProviderDraft(context, draft)
-                        if (validationError != null) {
-                            status = context.getString(R.string.provider_error, validationError)
-                        } else if (isNew) {
-                            scope.launch {
-                                isWorking = true
-                                try {
-                                    val added = ProviderRepository.addProvider(
-                                        draft.toProvider(provider).withId(ProviderRepository.newId()),
-                                    )
-                                    if (added.isEnabled) {
-                                        RuntimeConfigRepository.setSelectedProviderId(added.id)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .captureGlassBackdrop(if (!imeVisible) tabBackdrop else null)
+                .scrollEndHaptic()
+                .overScrollVertical(onOffsetChanged = onOverscrollChanged)
+                .then(if (nestedScrollConnection != null) Modifier.nestedScroll(nestedScrollConnection) else Modifier),
+            contentPadding = PaddingValues(
+                start = contentSidePadding,
+                top = contentTopPadding,
+                end = contentSidePadding,
+                bottom = 112.dp,
+            ),
+            overscrollEffect = null,
+        ) {
+            item(key = "enable_provider") {
+                ProviderSection(
+                    title = null,
+                    modifier = Modifier.padding(top = 8.dp),
+                ) {
+                    SwitchPreference(
+                        title = stringResource(R.string.ui_enable_this_provider_683a76),
+                        checked = draft.isEnabled,
+                        enabled = !isBusy,
+                        onCheckedChange = { onDraftChange(draft.copy(isEnabled = it)) },
+                    )
+                }
+            }
+
+            item(key = "connection") {
+                ProviderSection(title = stringResource(R.string.ui_connection_configuration_7d057b)) {
+                    ProviderConnectionFields(
+                        provider = provider,
+                        isNew = isNew,
+                        draft = draft,
+                        onDraftChange = onDraftChange,
+                        loginState = loginState,
+                        enabled = !isBusy,
+                        browserError = browserError,
+                        onOpenBrowser = openBrowser,
+                        onManageUsage = { browserError = openProviderAccountLink(context, "https://chatgpt.com/codex/settings/usage") },
+                        onLogin = {
+                            val validationError = validateProviderDraft(context, draft)
+                            if (validationError != null) {
+                                latestFeedbackIsTest = false
+                                status = context.getString(R.string.provider_error, validationError)
+                            } else if (isNew) {
+                                scope.launch {
+                                    isWorking = true
+                                    try {
+                                        val added = ProviderRepository.addProvider(
+                                            draft.toProvider(provider).withId(ProviderRepository.newId()),
+                                        )
+                                        if (added.isEnabled) {
+                                            RuntimeConfigRepository.setSelectedProviderId(added.id)
+                                        }
+                                        RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
+                                        creationCommitted = true
+                                        pendingAutoLogin = true
+                                        onCreated(added.id)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (throwable: Throwable) {
+                                        latestFeedbackIsTest = false
+                                        status = context.getString(
+                                            R.string.provider_error,
+                                            throwable.message ?: context.getString(R.string.provider_save_failed),
+                                        )
+                                    } finally {
+                                        isWorking = false
                                     }
-                                    RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
-                                    creationCommitted = true
-                                    pendingAutoLogin = true
-                                    onCreated(added.id)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (throwable: Throwable) {
-                                    status = context.getString(
-                                        R.string.provider_error,
-                                        throwable.message ?: context.getString(R.string.provider_save_failed),
-                                    )
-                                } finally {
-                                    isWorking = false
                                 }
+                            } else {
+                                loginStore.login(draft.toProvider(provider))
                             }
-                        } else {
-                            loginStore.login(draft.toProvider(provider))
+                        },
+                        onDisconnect = loginStore::disconnect,
+                        onCancel = loginStore::cancel,
+                    )
+                    testStatus?.let { result ->
+                        val statusColor = when {
+                            isTesting -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            result.startsWith(failPrefix) -> StatusError
+                            else -> StatusSuccess
                         }
-                    },
-                    onDisconnect = loginStore::disconnect,
-                    onCancel = loginStore::cancel,
-                )
-                BasicComponent(
-                    title = stringResource(R.string.ui_test_connection_10b7d8),
-                    summary = testStatus,
-                    enabled = !isWorking && !loginState.isBusy,
-                    onClick = onTestConnection,
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (isTesting) {
+                                InfiniteProgressIndicator(size = 14.dp)
+                            }
+                            Text(
+                                text = result,
+                                style = MiuixTheme.textStyles.footnote2,
+                                color = statusColor,
+                            )
+                        }
+                    }
+                }
+            }
+
+            providerHeadersEditor(
+                headers = draft.headers,
+                expanded = headersExpanded,
+                onExpandedChange = { headersExpanded = it },
+                onHeadersChange = { onDraftChange(draft.copy(headers = it)) },
+            )
+
+            providerCustomBodyEditor(
+                customBodyJson = draft.customBodyJson,
+                expanded = customBodyExpanded,
+                onExpandedChange = { customBodyExpanded = it },
+                onCustomBodyJsonChange = { onDraftChange(draft.copy(customBodyJson = it)) },
+            )
+
+            item(key = "system_prompt") {
+                SmallTitle(text = stringResource(R.string.ui_system_prompt_word_193981))
+                TextField(
+                    state = rememberDraftTextFieldState(draft.systemPrompt) { onDraftChange(draft.copy(systemPrompt = it)) },
+                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 4),
+                    label = stringResource(R.string.ui_leave_blank_to_use_the_default_mobile_agent_prompt_w_21e7c8),
+                    useLabelAsPlaceholder = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
                 )
             }
-        }
 
-        providerHeadersEditor(
-            headers = draft.headers,
-            expanded = headersExpanded,
-            onExpandedChange = { headersExpanded = it },
-            onHeadersChange = { onDraftChange(draft.copy(headers = it)) },
-        )
-
-        providerCustomBodyEditor(
-            customBodyJson = draft.customBodyJson,
-            expanded = customBodyExpanded,
-            onExpandedChange = { customBodyExpanded = it },
-            onCustomBodyJsonChange = { onDraftChange(draft.copy(customBodyJson = it)) },
-        )
-
-        item(key = "preferences_and_prompt") {
-            ProviderSection(title = stringResource(R.string.ui_preferences_and_strategies_2abd3c)) {
-                SwitchPreference(
-                    title = stringResource(R.string.ui_enable_this_provider_683a76),
-                    checked = draft.isEnabled,
-                    onCheckedChange = { onDraftChange(draft.copy(isEnabled = it)) },
-                )
-            }
-            SmallTitle(text = stringResource(R.string.ui_system_prompt_word_193981))
-            TextField(
-                state = rememberDraftTextFieldState(draft.systemPrompt) { onDraftChange(draft.copy(systemPrompt = it)) },
-                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 4),
-                label = stringResource(R.string.ui_leave_blank_to_use_the_default_mobile_agent_prompt_w_21e7c8),
-                useLabelAsPlaceholder = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-            )
-        }
-
-        item(key = "actions") {
-            val saveText = stringResource(
-                when {
-                    isWorking -> R.string.page_saving_d70d42
-                    creationCommitted -> R.string.page_created_62cfc5
-                    isNew -> R.string.page_create_fcbd09
-                    else -> R.string.page_save_configuration_817af1
-                },
-            )
-            val hasBuiltInPreset = remember(provider.id) { BuiltinProviders.providerById(provider.id) != null }
-            val resetText = stringResource(R.string.page_reset_built_in_configuration_35b6ec)
-            val removeText = stringResource(R.string.page_remove_provider_9f848f)
-            val failPrefix = stringResource(R.string.page_fail_3e3c80)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(top = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                TextButton(
-                    text = saveText,
-                    enabled = !isWorking && !loginState.isBusy && !creationCommitted,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    onClick = onSaveOrCreate,
-                )
-                if (!isNew) {
-                    if (hasBuiltInPreset) {
-                        Spacer(modifier = Modifier.height(12.dp))
+            if (!isNew && hasBuiltInPreset) {
+                item(key = "reset_builtin") {
+                    val resetText = stringResource(R.string.page_reset_built_in_configuration_35b6ec)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(top = 4.dp, bottom = 12.dp),
+                    ) {
                         TextButton(
                             text = resetText,
-                            enabled = !isWorking && !loginState.isBusy,
+                            enabled = !isBusy,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { showResetDialog = true },
                         )
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    TextButton(
-                        text = removeText,
-                        enabled = !isWorking && !loginState.isBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.textButtonColors(
-                            textColor = MiuixTheme.colorScheme.error,
-                        ),
-                        onClick = { showDeleteDialog = true },
-                    )
                 }
-                status?.let { message ->
-                    Text(
-                        text = message,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = if (message.startsWith(failPrefix)) StatusError else StatusSuccess,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
+            }
+
+            item(key = "bottom_spacer") {
+                Spacer(modifier = Modifier.navigationBarsPadding())
             }
         }
 
-        item(key = "bottom_spacer") {
-            PageBottomSpacer()
+        AnimatedVisibility(
+            visible = !imeVisible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                activeFeedback?.let { feedback ->
+                    val feedbackColor = when {
+                        latestFeedbackIsTest && isTesting -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        feedback.startsWith(failPrefix) -> StatusError
+                        else -> StatusSuccess
+                    }
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                            .border(
+                                width = 0.5.dp,
+                                color = MiuixTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(50),
+                            )
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (latestFeedbackIsTest && isTesting) {
+                            InfiniteProgressIndicator(size = 12.dp)
+                        }
+                        Text(
+                            text = feedback,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = feedbackColor,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                ProviderConfigFloatingToolbar(
+                    saveText = saveText,
+                    isNew = isNew,
+                    isTesting = isTesting,
+                    saveEnabled = !isBusy && !creationCommitted,
+                    actionsEnabled = !isBusy,
+                    backdrop = tabBackdrop,
+                    onTestConnection = onTestConnection,
+                    onDelete = { showDeleteDialog = true },
+                    onSave = onSaveOrCreate,
+                )
+            }
         }
     }
 
@@ -605,6 +703,7 @@ private fun ProviderConfigTab(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (throwable: Throwable) {
+                latestFeedbackIsTest = false
                 status = context.getString(
                     R.string.provider_error,
                     throwable.message ?: context.getString(R.string.provider_delete_failed),
@@ -628,11 +727,13 @@ private fun ProviderConfigTab(
                     onDraftChange(ProviderConfigDraft.from(reset).copy(name = resetName))
                 }
                 RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
+                latestFeedbackIsTest = false
                 status = context.getString(R.string.page_reset_a0cc65)
                 showResetDialog = false
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (throwable: Throwable) {
+                latestFeedbackIsTest = false
                 status = context.getString(
                     R.string.provider_error,
                     throwable.message ?: context.getString(R.string.provider_reset_failed),
@@ -644,7 +745,7 @@ private fun ProviderConfigTab(
         }
     }
 
-    val overlayBackdrop = currentGlassOverlayBackdrop()
+    val overlayBackdrop = currentGlassOverlayBackdrop() ?: tabBackdrop
     GlassDialog(
         show = showDeleteDialog,
         backdrop = overlayBackdrop,
@@ -676,6 +777,90 @@ private fun ProviderConfigTab(
             onCancel = { showResetDialog = false },
             onConfirm = onConfirmReset,
         )
+    }
+}
+
+/** RikkaHub 风格底部悬浮工具栏：集成连接测试、删除与保存主操作，使用 OS4 GlassFloatingToolbar。 */
+@Composable
+private fun ProviderConfigFloatingToolbar(
+    saveText: String,
+    isNew: Boolean,
+    isTesting: Boolean,
+    saveEnabled: Boolean,
+    actionsEnabled: Boolean,
+    backdrop: Backdrop?,
+    onTestConnection: () -> Unit,
+    onDelete: () -> Unit,
+    onSave: () -> Unit,
+) {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomPadding = if (navBarBottom > 0.dp) 20.dp + navBarBottom else 28.dp
+    val outSidePadding = PaddingValues(
+        start = 24.dp,
+        top = 8.dp,
+        end = 24.dp,
+        bottom = bottomPadding,
+    )
+    val cornerRadius = GlassFloatingToolbarDefaults.CornerRadius
+    GlassFloatingToolbar(
+        backdrop = backdrop,
+        outSidePadding = outSidePadding,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onTestConnection,
+                enabled = actionsEnabled,
+                minWidth = 40.dp,
+                minHeight = 40.dp,
+            ) {
+                if (isTesting) {
+                    InfiniteProgressIndicator(size = 18.dp)
+                } else {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Link),
+                        contentDescription = stringResource(R.string.ui_test_connection_10b7d8),
+                        modifier = Modifier.size(22.dp),
+                        tint = if (actionsEnabled) {
+                            MiuixTheme.colorScheme.onSurface
+                        } else {
+                            MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                        },
+                    )
+                }
+            }
+            if (!isNew) {
+                IconButton(
+                    onClick = onDelete,
+                    enabled = actionsEnabled,
+                    minWidth = 40.dp,
+                    minHeight = 40.dp,
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                        contentDescription = stringResource(R.string.ui_remove_provider_9f848f),
+                        modifier = Modifier.size(22.dp),
+                        tint = if (actionsEnabled) {
+                            MiuixTheme.colorScheme.error
+                        } else {
+                            MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                        },
+                    )
+                }
+            }
+            TextButton(
+                text = saveText,
+                enabled = saveEnabled,
+                onClick = onSave,
+                cornerRadius = cornerRadius,
+                minHeight = 38.dp,
+                insideMargin = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
+        }
     }
 }
 
