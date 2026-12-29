@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.voice.tts.SystemTtsEngines
+import io.github.mangi.eta.agent.voice.tts.SystemTtsVoiceOption
 import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import io.github.mangi.eta.data.provider.SpeechVoiceCatalog
@@ -118,6 +119,27 @@ private fun SystemTtsVoiceSection(store: SpeechSettingsStore) {
     }
     val selectedEngineIndex = enginePackages.indexOf(config.engine.trim()).coerceAtLeast(0)
 
+    var engineVoices by remember(config.engine) { mutableStateOf<List<SystemTtsVoiceOption>>(emptyList()) }
+    LaunchedEffect(context.applicationContext, config.engine) {
+        engineVoices = SystemTtsEngines.queryVoices(context, config.engine)
+    }
+    val defaultVoiceLabel = stringResource(R.string.speech_system_tts_voice_default)
+    val voiceNames = remember(engineVoices, config.voiceName) {
+        buildList {
+            add("")
+            engineVoices.forEach { add(it.name) }
+            val current = config.voiceName.trim()
+            if (current.isNotEmpty() && current !in this) add(current)
+        }
+    }
+    val voiceLabels = remember(engineVoices, voiceNames, defaultVoiceLabel) {
+        val byName = engineVoices.associate { it.name to it.label }
+        voiceNames.map { name ->
+            if (name.isEmpty()) defaultVoiceLabel else byName[name] ?: name
+        }
+    }
+    val selectedVoiceIndex = voiceNames.indexOf(config.voiceName.trim()).coerceAtLeast(0)
+
     val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
         .plus(config.speed).distinct().sorted()
     val speedLabels = speeds.map { "${it.toString().removeSuffix(".0")}×" }
@@ -135,10 +157,30 @@ private fun SystemTtsVoiceSection(store: SpeechSettingsStore) {
                 backdrop = currentGlassOverlayBackdrop(),
                 onSelectedIndexChange = { index ->
                     enginePackages.getOrNull(index)?.let { pkg ->
-                        store.edit(settings.copy(systemTts = config.copy(engine = pkg)))
+                        store.edit(
+                            settings.copy(
+                                systemTts = config.copy(
+                                    engine = pkg,
+                                    voiceName = if (pkg == config.engine) config.voiceName else "",
+                                ),
+                            ),
+                        )
                     }
                 },
             )
+            if (engineVoices.isNotEmpty() || config.voiceName.isNotBlank()) {
+                GlassDropdownPreference(
+                    title = stringResource(R.string.speech_voice),
+                    items = voiceLabels,
+                    selectedIndex = selectedVoiceIndex,
+                    backdrop = currentGlassOverlayBackdrop(),
+                    onSelectedIndexChange = { index ->
+                        voiceNames.getOrNull(index)?.let { name ->
+                            store.edit(settings.copy(systemTts = config.copy(voiceName = name)))
+                        }
+                    },
+                )
+            }
             GlassDropdownPreference(
                 title = stringResource(R.string.speech_speed),
                 items = speedLabels,

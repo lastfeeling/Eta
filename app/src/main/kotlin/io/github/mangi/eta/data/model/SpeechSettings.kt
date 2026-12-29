@@ -199,6 +199,8 @@ data class SpeechOssConfig(
 data class SystemTtsConfig(
     /** 留空跟随系统默认文字转语音引擎；非空时为指定引擎包名。 */
     val engine: String = "",
+    /** 留空跟随引擎默认音色；非空时为 TextToSpeech Voice.name。 */
+    val voiceName: String = "",
     val speed: Float = 1f,
     val pitch: Float = 1f,
 )
@@ -211,6 +213,8 @@ data class SpeechSettings(
     /** 聊天页回答完成后自动朗读最终回答；与助手浮窗的自动播报分开保存。 */
     val chatAutoSpeak: Boolean = false,
     val language: String = "",
+    /** 系统自带语音识别的服务组件名（flattenToString）；留空表示跟随系统默认并在错误码 12/13 时自动回退其他系统引擎。 */
+    val systemAsrService: String = "",
     val qwenAsr: QwenSpeechConfig = QwenSpeechConfig(),
     val qwenTts: QwenSpeechConfig = QwenSpeechConfig(),
     val doubaoAsr: DoubaoSpeechConfig = DoubaoSpeechConfig(),

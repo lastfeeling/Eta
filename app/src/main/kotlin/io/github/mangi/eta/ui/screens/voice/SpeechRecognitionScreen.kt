@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.voice.asr.SystemSpeechRecognizer
 import io.github.mangi.eta.agent.voice.audio.validateSpeechSettings
 import io.github.mangi.eta.data.model.AsrProvider
 import io.github.mangi.eta.data.model.SpeechSettings
@@ -82,6 +83,9 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
                             },
                         )
                         SpeechAsrModelRow(store)
+                        if (settings.asr == AsrProvider.SYSTEM) {
+                            SystemAsrEngineRow(store)
+                        }
                     }
                     SpeechNote(stringResource(asrNoteRes))
                 }
@@ -152,6 +156,42 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
             }
         }
     }
+}
+
+@Composable
+private fun SystemAsrEngineRow(store: SpeechSettingsStore) {
+    val context = LocalContext.current
+    val settings = store.settings
+    val installed = remember(context.applicationContext) {
+        SystemSpeechRecognizer.queryInstalledEngines(context)
+    }
+    val defaultLabel = stringResource(R.string.speech_system_asr_engine_default)
+    val components = remember(installed, settings.systemAsrService) {
+        buildList {
+            add("")
+            installed.forEach { add(it.componentName) }
+            val current = settings.systemAsrService.trim()
+            if (current.isNotEmpty() && current !in this) add(current)
+        }
+    }
+    val labels = remember(installed, components, defaultLabel) {
+        val byComponent = installed.associate { it.componentName to it.label }
+        components.map { comp ->
+            if (comp.isEmpty()) defaultLabel else byComponent[comp] ?: comp
+        }
+    }
+    val selectedIndex = components.indexOf(settings.systemAsrService.trim()).coerceAtLeast(0)
+    GlassDropdownPreference(
+        title = stringResource(R.string.speech_system_asr_engine),
+        items = labels,
+        selectedIndex = selectedIndex,
+        backdrop = currentGlassOverlayBackdrop(),
+        onSelectedIndexChange = { index ->
+            components.getOrNull(index)?.let { comp ->
+                store.edit(settings.copy(systemAsrService = comp))
+            }
+        },
+    )
 }
 
 @Composable

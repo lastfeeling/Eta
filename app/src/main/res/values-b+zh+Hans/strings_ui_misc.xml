@@ -338,4 +338,8 @@
   <string name="voice_i18n_system_asr_unavailable">当前设备未找到可用的系统语音识别服务</string>
   <string name="voice_i18n_system_asr_busy">系统语音识别正忙或音频初始化失败，请重试</string>
   <string name="voice_i18n_system_asr_failed">系统语音识别失败（错误码 %1$d），请重试</string>
+  <string name="voice_i18n_system_asr_language_unsupported">当前系统识别引擎不支持所选语言，请在语音识别设置中切换其他系统识别引擎（如小爱语音引擎）</string>
+  <string name="speech_system_asr_engine">识别引擎</string>
+  <string name="speech_system_asr_engine_default">跟随系统默认（自动回退）</string>
+  <string name="speech_system_tts_voice_default">跟随引擎默认</string>
 </resources>

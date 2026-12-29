@@ -338,4 +338,8 @@
   <string name="voice_i18n_system_asr_unavailable">目前裝置未找到可用的系統語音辨識服務</string>
   <string name="voice_i18n_system_asr_busy">系統語音辨識忙碌中或音訊初始化失敗，請重試</string>
   <string name="voice_i18n_system_asr_failed">系統語音辨識失敗（錯誤碼 %1$d），請重試</string>
+  <string name="voice_i18n_system_asr_language_unsupported">目前系統辨識引擎不支援所選語言，請在語音辨識設定中切換其他系統辨識引擎</string>
+  <string name="speech_system_asr_engine">辨識引擎</string>
+  <string name="speech_system_asr_engine_default">跟隨系統預設（自動回退）</string>
+  <string name="speech_system_tts_voice_default">跟隨引擎預設</string>
 </resources>

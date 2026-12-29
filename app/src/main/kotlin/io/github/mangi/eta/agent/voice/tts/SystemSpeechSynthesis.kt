@@ -7,6 +7,7 @@ import android.media.AudioAttributes
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
 import io.github.mangi.eta.agent.voice.audio.SpeechFailure
@@ -26,6 +27,11 @@ internal data class SystemTtsEngineOption(
     val label: String,
 )
 
+internal data class SystemTtsVoiceOption(
+    val name: String,
+    val label: String,
+)
+
 internal object SystemTtsEngines {
     fun queryInstalled(context: Context): List<SystemTtsEngineOption> {
         val pm = context.packageManager
@@ -41,13 +47,47 @@ internal object SystemTtsEngines {
             val pkg = serviceInfo.packageName?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             if (!seen.add(pkg)) return@mapNotNull null
             val label = runCatching {
-                info.loadLabel(pm)?.toString()?.trim().orEmpty()
+                info.loadLabel(pm).toString().trim()
             }.getOrDefault("").ifBlank {
                 runCatching {
                     pm.getApplicationLabel(serviceInfo.applicationInfo).toString().trim()
                 }.getOrDefault(pkg)
             }
             SystemTtsEngineOption(packageName = pkg, label = label)
+        }
+    }
+
+    suspend fun queryVoices(context: Context, enginePackage: String): List<SystemTtsVoiceOption> {
+        val appContext = context.applicationContext
+        val preferred = enginePackage.trim().ifBlank { null }
+        val tts = initSystemTts(appContext, preferred) ?: return emptyList()
+        return try {
+            val rawVoices: Set<Voice> = runCatching { tts.voices.orEmpty() }.getOrDefault(emptySet())
+            val defaultLang = Locale.getDefault().language
+            rawVoices
+                .asSequence()
+                .filter { !it.isNetworkConnectionRequired || it.locale.language == defaultLang || it.locale.language == "zh" }
+                .filter { it.locale.language == defaultLang || it.locale.language == "zh" || it.locale.language == "en" }
+                .sortedWith(
+                    compareByDescending<Voice> { it.locale.language == defaultLang }
+                        .thenByDescending { it.locale.language == "zh" }
+                        .thenBy { it.isNetworkConnectionRequired }
+                        .thenByDescending { it.quality }
+                        .thenBy { it.name },
+                )
+                .take(40)
+                .map { voice ->
+                    val localeDisplay = voice.locale.getDisplayName(Locale.getDefault())
+                        .ifBlank { voice.locale.toLanguageTag() }
+                    val modeTag = if (voice.isNetworkConnectionRequired) "在线" else "本地"
+                    SystemTtsVoiceOption(
+                        name = voice.name,
+                        label = "$localeDisplay · ${voice.name} ($modeTag)",
+                    )
+                }
+                .toList()
+        } finally {
+            runCatching { tts.shutdown() }
         }
     }
 }
@@ -84,9 +124,9 @@ internal suspend fun speakWithSystemTts(
 
     fun releaseTts() {
         if (!released.compareAndSet(false, true)) return
-        runCatching { tts.setOnUtteranceProgressListener(null) }.getOrNull()
-        runCatching { tts.stop() }.getOrNull()
-        runCatching { tts.shutdown() }.getOrNull()
+        runCatching { tts.setOnUtteranceProgressListener(null) }
+        runCatching { tts.stop() }
+        runCatching { tts.shutdown() }
         finished.complete(Unit)
     }
 
@@ -102,10 +142,21 @@ internal suspend fun speakWithSystemTts(
             )
             tts.setSpeechRate(config.speed.coerceIn(0.5f, 2f))
             tts.setPitch(config.pitch.coerceIn(0.75f, 1.5f))
-            // 仅在引擎未绑定有效默认声音时回退到系统语言，避免覆盖用户在小爱 / Google TTS 中自选的音色。
-            val currentVoice = runCatching { tts.voice ?: tts.defaultVoice }.getOrNull()
-            if (currentVoice == null) {
-                runCatching { tts.language = Locale.getDefault() }.getOrNull()
+
+            val preferredVoiceName = config.voiceName.trim()
+            if (preferredVoiceName.isNotEmpty()) {
+                val matched = runCatching {
+                    tts.voices?.firstOrNull { it.name == preferredVoiceName }
+                }.getOrNull()
+                if (matched != null) {
+                    runCatching { tts.voice = matched }
+                }
+            } else {
+                // 仅在引擎未绑定有效默认声音时回退到系统语言，避免覆盖用户在系统设置中自选的音色。
+                val currentVoice = runCatching { tts.voice ?: tts.defaultVoice }.getOrNull()
+                if (currentVoice == null) {
+                    runCatching { tts.language = Locale.getDefault() }
+                }
             }
 
             val prefix = "eta-sys-tts-${UUID.randomUUID()}"
@@ -202,11 +253,11 @@ private suspend fun initSystemTts(context: Context, engine: String?): TextToSpee
         if (status == TextToSpeech.SUCCESS) {
             created
         } else {
-            runCatching { created.shutdown() }.getOrNull()
+            runCatching { created.shutdown() }
             null
         }
     } catch (error: Exception) {
-        runCatching { instance?.shutdown() }.getOrNull()
+        runCatching { instance?.shutdown() }
         if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) {
             throw error
         }

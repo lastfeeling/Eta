@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.voice.asr
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -9,10 +10,12 @@ import android.speech.SpeechRecognizer
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.voice.audio.SpeechErrorCode
 import io.github.mangi.eta.agent.voice.audio.SpeechFailure
+import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechSettings
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,6 +26,8 @@ internal interface SystemRecognitionSession {
     fun cancel()
 }
 
+private class RetryableRecognitionFailure(val errorCode: Int) : Exception("error=$errorCode")
+
 internal suspend fun recognizeSystemSpeech(
     context: Context,
     settings: SpeechSettings,
@@ -32,37 +37,103 @@ internal suspend fun recognizeSystemSpeech(
     onPreview: (String) -> Unit,
     onRegisterSession: (SystemRecognitionSession?) -> Unit,
 ): String = withTimeout(SYSTEM_ASR_TIMEOUT_MS) {
+    val appContext = context.applicationContext
+    val explicitService = settings.systemAsrService.trim()
+    val candidates = SystemSpeechRecognizer.candidateComponents(appContext, explicitService)
+    val attempts = buildList {
+        candidates.forEach { component ->
+            val primaryLang = normalizeRecognitionLanguage(settings.language)
+            add(component to primaryLang)
+            // Google 语音识别服务常要求 cmn-Hans-CN 而非 zh-CN；显式指定或默认尝试时额外兼容一次。
+            if (
+                component.packageName == GOOGLE_TTS_PACKAGE &&
+                primaryLang.startsWith("zh", ignoreCase = true) &&
+                !primaryLang.equals("cmn-Hans-CN", ignoreCase = true)
+            ) {
+                add(component to "cmn-Hans-CN")
+            }
+        }
+        if (explicitService.isEmpty() && SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
+            add(null to normalizeRecognitionLanguage(settings.language))
+        }
+    }
+    if (attempts.isEmpty()) {
+        throw SpeechFailure(
+            SpeechErrorCode.CONFIGURATION,
+            AppStrings.get(
+                R.string.voice_i18n_system_asr_unavailable,
+                "当前设备未找到可用的系统语音识别服务",
+            ),
+        )
+    }
+
+    var lastRetryableError: Int? = null
+    for ((index, attempt) in attempts.withIndex()) {
+        val (component, language) = attempt
+        val hasFallback = index < attempts.lastIndex
+        try {
+            return@withTimeout runSingleSystemRecognition(
+                context = appContext,
+                component = component,
+                language = language,
+                endpointSilenceMs = endpointSilenceMs,
+                allowFallbackOnError = hasFallback,
+                onReady = onReady,
+                onLevel = onLevel,
+                onPreview = onPreview,
+                onRegisterSession = onRegisterSession,
+            )
+        } catch (retryable: RetryableRecognitionFailure) {
+            lastRetryableError = retryable.errorCode
+            AndroidAgentLogger.warn(
+                "System ASR attempt failed: component=${component?.flattenToShortString() ?: "on_device"} " +
+                    "lang=$language error=${retryable.errorCode}, trying next fallback",
+            )
+        }
+    }
+    throw mapSystemRecognitionError(lastRetryableError ?: SpeechRecognizer.ERROR_CLIENT)
+}
+
+private suspend fun runSingleSystemRecognition(
+    context: Context,
+    component: ComponentName?,
+    language: String,
+    endpointSilenceMs: Int,
+    allowFallbackOnError: Boolean,
+    onReady: () -> Unit,
+    onLevel: (Float) -> Unit,
+    onPreview: (String) -> Unit,
+    onRegisterSession: (SystemRecognitionSession?) -> Unit,
+): String {
     val deferred = CompletableDeferred<String>()
     var recognizer: SpeechRecognizer? = null
     val destroyed = AtomicBoolean(false)
     var latestPartial = ""
+    var receivedSpeech = false
 
     fun destroyRecognizer() {
         if (!destroyed.compareAndSet(false, true)) return
         val active = recognizer
         recognizer = null
         if (active != null) {
-            runCatching { active.cancel() }.getOrNull()
-            runCatching { active.destroy() }.getOrNull()
+            runCatching { active.cancel() }
+            runCatching { active.destroy() }
         }
     }
 
-    try {
+    return try {
         withContext(Dispatchers.Main.immediate) {
-            val created = SystemSpeechRecognizer.create(context)
-                ?: throw SpeechFailure(
-                    SpeechErrorCode.CONFIGURATION,
-                    AppStrings.get(
-                        R.string.voice_i18n_system_asr_unavailable,
-                        "当前设备未找到可用的系统语音识别服务",
-                    ),
-                )
+            val created = if (component != null) {
+                SpeechRecognizer.createSpeechRecognizer(context, component)
+            } else {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            }
             recognizer = created
             onRegisterSession(
                 object : SystemRecognitionSession {
                     override fun finish() {
                         if (!destroyed.get()) {
-                            runCatching { created.stopListening() }.getOrNull()
+                            runCatching { created.stopListening() }
                         }
                     }
 
@@ -78,7 +149,9 @@ internal suspend fun recognizeSystemSpeech(
                         onReady()
                     }
 
-                    override fun onBeginningOfSpeech() = Unit
+                    override fun onBeginningOfSpeech() {
+                        receivedSpeech = true
+                    }
 
                     override fun onRmsChanged(rmsdB: Float) {
                         val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
@@ -98,6 +171,7 @@ internal suspend fun recognizeSystemSpeech(
                             ?.trim()
                             .orEmpty()
                         if (text.isNotEmpty()) {
+                            receivedSpeech = true
                             latestPartial = text
                             onPreview(text)
                         }
@@ -123,6 +197,14 @@ internal suspend fun recognizeSystemSpeech(
                             deferred.complete(latestPartial)
                             return
                         }
+                        if (
+                            allowFallbackOnError &&
+                            !receivedSpeech &&
+                            isFallbackEligibleError(error)
+                        ) {
+                            deferred.completeExceptionally(RetryableRecognitionFailure(error))
+                            return
+                        }
                         deferred.completeExceptionally(mapSystemRecognitionError(error))
                     }
 
@@ -137,8 +219,11 @@ internal suspend fun recognizeSystemSpeech(
                 )
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                val language = settings.language.trim().ifEmpty { Locale.getDefault().toLanguageTag() }
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                if (language.isNotBlank()) {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language)
+                }
                 if (endpointSilenceMs > 0) {
                     putExtra(
                         RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
@@ -153,12 +238,44 @@ internal suspend fun recognizeSystemSpeech(
             created.startListening(intent)
         }
         deferred.await()
+    } catch (cancel: CancellationException) {
+        throw cancel
     } finally {
         onRegisterSession(null)
         withContext(Dispatchers.Main.immediate) {
             destroyRecognizer()
         }
     }
+}
+
+internal fun normalizeRecognitionLanguage(
+    raw: String,
+    defaultLocale: Locale = Locale.getDefault(),
+): String {
+    val trimmed = raw.trim().replace('_', '-')
+    val candidate = if (trimmed.isNotEmpty()) {
+        trimmed
+    } else {
+        val lang = defaultLocale.language.ifBlank { "zh" }
+        val country = defaultLocale.country
+        if (country.isNotBlank()) "$lang-$country" else lang
+    }
+    return when (candidate.lowercase(Locale.ROOT)) {
+        "zh-hans-cn", "zh-hans", "zh" -> "zh-CN"
+        "zh-hant-tw", "zh-hant" -> "zh-TW"
+        "zh-hant-hk" -> "zh-HK"
+        else -> candidate
+    }
+}
+
+internal fun isFallbackEligibleError(error: Int): Boolean = when (error) {
+    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+    SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
+    SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+    SpeechRecognizer.ERROR_CLIENT,
+    -> true
+    else -> false
 }
 
 internal fun mapSystemRecognitionError(error: Int): SpeechFailure = when (error) {
@@ -171,6 +288,15 @@ internal fun mapSystemRecognitionError(error: Int): SpeechFailure = when (error)
     -> SpeechFailure(
         SpeechErrorCode.NO_SPEECH,
         AppStrings.get(R.string.voice_i18n_no_speech_recognized, "没有识别到语音，请重试"),
+    )
+    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+    -> SpeechFailure(
+        SpeechErrorCode.CONFIGURATION,
+        AppStrings.get(
+            R.string.voice_i18n_system_asr_language_unsupported,
+            "当前系统语音识别引擎不支持所选语言，请在语音识别设置中切换其他系统识别引擎（如小爱语音引擎）",
+        ),
     )
     SpeechRecognizer.ERROR_NETWORK,
     SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
@@ -190,4 +316,5 @@ internal fun mapSystemRecognitionError(error: Int): SpeechFailure = when (error)
     )
 }
 
+private const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
 private const val SYSTEM_ASR_TIMEOUT_MS = 90_000L

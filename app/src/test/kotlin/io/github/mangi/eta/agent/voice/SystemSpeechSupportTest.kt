@@ -2,8 +2,11 @@ package io.github.mangi.eta.agent.voice
 
 import android.app.Application
 import android.os.Looper
+import android.speech.SpeechRecognizer
 import io.github.mangi.eta.agent.voice.asr.SpeechInputController
 import io.github.mangi.eta.agent.voice.asr.SystemRecognitionSession
+import io.github.mangi.eta.agent.voice.asr.isFallbackEligibleError
+import io.github.mangi.eta.agent.voice.asr.normalizeRecognitionLanguage
 import io.github.mangi.eta.agent.voice.audio.SpeechAudioLease
 import io.github.mangi.eta.agent.voice.tts.SpeechPlaybackController
 import io.github.mangi.eta.agent.voice.tts.splitForSystemTts
@@ -12,6 +15,7 @@ import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.SystemTtsConfig
 import io.github.mangi.eta.data.model.TtsProvider
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -162,5 +166,19 @@ class SystemSpeechSupportTest {
         assertEquals(100, segments[1].length)
         assertEquals(50, segments[2].length)
         assertEquals(50, segments[3].length)
+    }
+
+    @Test
+    fun recognitionLanguageNormalizationStripsScriptSubtagAndMarksLanguageErrorsForFallback() {
+        assertEquals("zh-CN", normalizeRecognitionLanguage("zh-Hans-CN"))
+        assertEquals("zh-CN", normalizeRecognitionLanguage("zh_CN"))
+        assertEquals("zh-CN", normalizeRecognitionLanguage("", Locale.SIMPLIFIED_CHINESE))
+        assertEquals("zh-TW", normalizeRecognitionLanguage("zh-Hant-TW"))
+        assertEquals("en-US", normalizeRecognitionLanguage("en-US"))
+
+        assertTrue(isFallbackEligibleError(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED))
+        assertTrue(isFallbackEligibleError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))
+        assertFalse(isFallbackEligibleError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS))
+        assertFalse(isFallbackEligibleError(SpeechRecognizer.ERROR_NO_MATCH))
     }
 }

@@ -314,7 +314,7 @@ internal object AccessibilitySelfHealer {
                 }
             }.getOrNull()
         }
-        if (EtaApp.serviceInstance != null) {
+        if (EtaApp.serviceInstance != null && isGlobalProtectionSettingEnabled(appContext) != enabled) {
             AccessibilityProtectionClient.sendSystemSetAsyncBestEffort(appContext, enabled)
         }
     }
