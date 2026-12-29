@@ -13,7 +13,7 @@ class SpeechSettingsTest {
         coerceInputValues = true
     }
 
-    @Test fun legacySystemRecognitionMigratesToDefaultOnlineProviderAndPreservesOtherSettings() {
+    @Test fun systemRecognitionAndSynthesisWorkWithoutApiKeysAndPreserveOtherSettings() {
         val config = json.decodeFromString<SpeechSettings>("{}")
         assertEquals(AsrProvider.QWEN_REALTIME, config.asr)
         assertEquals(TtsProvider.NONE, config.tts)
@@ -22,13 +22,32 @@ class SpeechSettingsTest {
         assertThrows(SpeechFailure::class.java) {
             validateSpeechSettings(config, SpeechCredentials(), synthesis = false)
         }
-        val legacy = json.decodeFromString<SpeechSettings>(
-            """{"asr":"SYSTEM","tts":"DOUBAO","autoSpeak":true,"refineTranscript":true}""",
+        val system = json.decodeFromString<SpeechSettings>(
+            """{"asr":"SYSTEM","tts":"SYSTEM","autoSpeak":true,"refineTranscript":true,"systemTts":{"engine":"com.xiaomi.mibrain.speech","speed":1.25,"pitch":1.1}}""",
         )
-        assertEquals(AsrProvider.QWEN_REALTIME, legacy.asr)
-        assertEquals(TtsProvider.DOUBAO, legacy.tts)
-        assertTrue(legacy.autoSpeak)
-        assertTrue(legacy.refineTranscript)
+        assertEquals(AsrProvider.SYSTEM, system.asr)
+        assertEquals(TtsProvider.SYSTEM, system.tts)
+        assertEquals("com.xiaomi.mibrain.speech", system.systemTts.engine)
+        assertEquals(1.25f, system.systemTts.speed, 0.001f)
+        assertEquals(1.1f, system.systemTts.pitch, 0.001f)
+        assertTrue(system.autoSpeak)
+        assertTrue(system.refineTranscript)
+        validateSpeechSettings(system, SpeechCredentials(), synthesis = false)
+        validateSpeechSettings(system, SpeechCredentials(), synthesis = true)
+        assertThrows(SpeechFailure::class.java) {
+            validateSpeechSettings(
+                system.copy(systemTts = system.systemTts.copy(speed = 3.0f)),
+                SpeechCredentials(),
+                synthesis = true,
+            )
+        }
+        assertThrows(SpeechFailure::class.java) {
+            validateSpeechSettings(
+                system.copy(systemTts = system.systemTts.copy(pitch = 2.0f)),
+                SpeechCredentials(),
+                synthesis = true,
+            )
+        }
     }
 
     @Test fun switchingServicesPreservesIndependentConfigurations() {

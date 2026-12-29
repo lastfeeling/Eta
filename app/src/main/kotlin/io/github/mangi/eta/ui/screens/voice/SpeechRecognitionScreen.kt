@@ -41,6 +41,7 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
     val capabilities = SpeechModelCatalog.asrCapabilities(settings.asr)
     val asrLabels = AsrProvider.entries.map { it.label() }
     val asrNoteRes = when (settings.asr) {
+        AsrProvider.SYSTEM -> R.string.speech_asr_note_system
         AsrProvider.QWEN_REALTIME, AsrProvider.DOUBAO -> R.string.speech_asr_note_streaming
         AsrProvider.QWEN_FLASH -> R.string.speech_asr_note_flash
         AsrProvider.QWEN_FILE -> R.string.speech_asr_note_file
@@ -85,8 +86,10 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
                     SpeechNote(stringResource(asrNoteRes))
                 }
             }
-            item(key = "connection") {
-                SpeechConnectionSection(store, synthesis = false)
+            if (settings.asr != AsrProvider.SYSTEM) {
+                item(key = "connection") {
+                    SpeechConnectionSection(store, synthesis = false)
+                }
             }
             if (capabilities.supportsQwenLanguage) {
                 item(key = "language") {

@@ -322,4 +322,20 @@
   <string name="capability_vd_status_root">目前狀態：已就緒（Root 通道）</string>
   <string name="capability_vd_status_lsposed">目前狀態：已就緒（LSPosed 通道）</string>
   <string name="capability_vd_status_unavailable">目前狀態：未就緒（需授予 Root 或啟用 LSPosed 系統框架）</string>
+  <string name="speech_asr_system">系統內建（免 API）</string>
+  <string name="speech_tts_system">系統內建（免 API）</string>
+  <string name="speech_asr_note_system">直接呼叫手機系統內建的語音辨識服務，無需設定 API Key，辨識效果取決於系統預設語音辨識引擎。</string>
+  <string name="speech_system_tts_engine">語音引擎</string>
+  <string name="speech_system_tts_engine_default">跟隨系統預設</string>
+  <string name="speech_system_tts_pitch">音調</string>
+  <string name="speech_system_tts_open_settings">開啟系統文字轉語音設定</string>
+  <string name="speech_system_tts_open_settings_summary">在系統設定中切換內建音色或下載離線語音包</string>
+  <string name="speech_system_tts_note">直接呼叫手機系統內建的文字轉語音引擎播報（支援小米小愛、Google 語音、MultiTTS 等），無需任何 API Key。</string>
+  <string name="voice_i18n_system_tts_init_failed">無法初始化系統語音引擎，請檢查系統文字轉語音設定</string>
+  <string name="voice_i18n_system_tts_speak_failed">系統語音播報失敗，請檢查所選系統文字轉語音引擎</string>
+  <string name="voice_i18n_config_system_tts_speed_range">系統播報語速須在 0.5～2 倍之間</string>
+  <string name="voice_i18n_config_system_tts_pitch_range">系統播報音調須在 0.75～1.5 倍之間</string>
+  <string name="voice_i18n_system_asr_unavailable">目前裝置未找到可用的系統語音辨識服務</string>
+  <string name="voice_i18n_system_asr_busy">系統語音辨識忙碌中或音訊初始化失敗，請重試</string>
+  <string name="voice_i18n_system_asr_failed">系統語音辨識失敗（錯誤碼 %1$d），請重試</string>
 </resources>

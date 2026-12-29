@@ -20,10 +20,10 @@ internal const val DEFAULT_OPENAI_ASR_MODEL_ID = "gpt-transcribe"
 internal const val DEFAULT_OPENAI_TTS_MODEL_ID = "gpt-4o-mini-tts"
 
 @Serializable
-enum class AsrProvider { QWEN_REALTIME, QWEN_FLASH, QWEN_FILE, DOUBAO, MIMO, DEEPSEEK, OPENAI_COMPATIBLE }
+enum class AsrProvider { SYSTEM, QWEN_REALTIME, QWEN_FLASH, QWEN_FILE, DOUBAO, MIMO, DEEPSEEK, OPENAI_COMPATIBLE }
 
 @Serializable
-enum class TtsProvider { NONE, QWEN, DOUBAO, GEMINI, MINIMAX, MIMO, DEEPSEEK, OPENAI_COMPATIBLE }
+enum class TtsProvider { NONE, SYSTEM, QWEN, DOUBAO, GEMINI, MINIMAX, MIMO, DEEPSEEK, OPENAI_COMPATIBLE }
 
 @Serializable
 enum class SpeechRegion { BEIJING, SINGAPORE }
@@ -196,6 +196,14 @@ data class SpeechOssConfig(
 )
 
 @Serializable
+data class SystemTtsConfig(
+    /** 留空跟随系统默认文字转语音引擎；非空时为指定引擎包名。 */
+    val engine: String = "",
+    val speed: Float = 1f,
+    val pitch: Float = 1f,
+)
+
+@Serializable
 data class SpeechSettings(
     val asr: AsrProvider = AsrProvider.QWEN_REALTIME,
     val tts: TtsProvider = TtsProvider.NONE,
@@ -224,6 +232,7 @@ data class SpeechSettings(
     val deepseekTts: DeepSeekTtsConfig = DeepSeekTtsConfig(),
     val openaiAsr: OpenAiCompatibleAsrConfig = OpenAiCompatibleAsrConfig(),
     val openaiTts: OpenAiCompatibleTtsConfig = OpenAiCompatibleTtsConfig(),
+    val systemTts: SystemTtsConfig = SystemTtsConfig(),
 ) {
     companion object {
         const val DEFAULT_AUTO_SEND_SILENCE_MS = 2_000

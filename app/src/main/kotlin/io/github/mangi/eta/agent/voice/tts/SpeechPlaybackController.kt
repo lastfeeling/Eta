@@ -6,6 +6,8 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
+import io.github.mangi.eta.data.model.SystemTtsConfig
+import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
@@ -41,6 +43,13 @@ internal class SpeechPlaybackController(
     private val synthesize: suspend (SpeechSettings, SpeechCredentials, String, (ByteArray) -> Unit) -> Unit = ::synthesizeSpeech,
     /** 整篇单会话流式合成；为 null 时只用逐段请求。 */
     private val streamSynthesize: (suspend (SpeechSettings, SpeechCredentials, List<String>, (ByteArray) -> Unit) -> Unit)? = ::streamSpeech,
+    private val speakSystemTts: suspend (
+        Context,
+        SystemTtsConfig,
+        List<String>,
+        () -> Unit,
+        ((() -> Unit)?) -> Unit,
+    ) -> Unit = ::speakWithSystemTts,
     private val createOutput: () -> SpeechAudioOutput = ::SpeechPcmOutput,
 ) {
     private val mutableState = MutableStateFlow(SpeechPlaybackState())
@@ -48,6 +57,7 @@ internal class SpeechPlaybackController(
     private var job: Job? = null
     private var generation = 0L
     private var output: SpeechAudioOutput? = null
+    private var activeSystemTtsStop: (() -> Unit)? = null
     private var lease: SpeechAudioLease? = null
     private var playbackActive = false
 
@@ -76,15 +86,36 @@ internal class SpeechPlaybackController(
                     )
                 }
                 lease?.requestPlaybackFocus { beforePlayback(); playbackActive = true }
-                val player = createOutput()
-                output = player
-                playChunks(config, secrets, SpeechText.chunks(readable), player) {
-                    scope.launch(Dispatchers.Main.immediate) {
-                        if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
+                val chunks = SpeechText.chunks(readable)
+                if (config.tts == TtsProvider.SYSTEM) {
+                    speakSystemTts(
+                        context,
+                        config.systemTts,
+                        chunks,
+                        {
+                            scope.launch(Dispatchers.Main.immediate) {
+                                if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
+                            }
+                        },
+                        { stopHandle ->
+                            if (session == generation) {
+                                activeSystemTtsStop = stopHandle
+                            } else {
+                                stopHandle?.invoke()
+                            }
+                        },
+                    )
+                } else {
+                    val player = createOutput()
+                    output = player
+                    playChunks(config, secrets, chunks, player) {
+                        scope.launch(Dispatchers.Main.immediate) {
+                            if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
+                        }
                     }
+                    player.finish()
+                    withTimeout(180_000) { while (!player.drained()) delay(20) }
                 }
-                player.finish()
-                withTimeout(180_000) { while (!player.drained()) delay(20) }
                 if (session == generation) stop()
             } catch (error: Exception) {
                 if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
@@ -172,6 +203,9 @@ internal class SpeechPlaybackController(
 
     fun stop() {
         generation++
+        val sysStop = activeSystemTtsStop
+        activeSystemTtsStop = null
+        sysStop?.invoke()
         output?.close(); output = null
         job?.cancel(); job = null
         lease?.close(); lease = null

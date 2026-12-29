@@ -65,6 +65,20 @@ internal fun validateSpeechSettings(
                 SpeechErrorCode.CONFIGURATION,
                 AppStrings.get(R.string.voice_i18n_config_tts_required, "请先在设置中配置语音播报"),
             )
+            TtsProvider.SYSTEM -> {
+                if (settings.systemTts.speed !in 0.5f..2f) {
+                    throw SpeechFailure(
+                        SpeechErrorCode.CONFIGURATION,
+                        AppStrings.get(R.string.voice_i18n_config_system_tts_speed_range, "系统播报语速须在 0.5～2 倍之间"),
+                    )
+                }
+                if (settings.systemTts.pitch !in 0.75f..1.5f) {
+                    throw SpeechFailure(
+                        SpeechErrorCode.CONFIGURATION,
+                        AppStrings.get(R.string.voice_i18n_config_system_tts_pitch_range, "系统播报音调须在 0.75～1.5 倍之间"),
+                    )
+                }
+            }
             TtsProvider.QWEN -> {
                 required(secrets.qwenTts, R.string.voice_i18n_field_qwen_tts_api_key, "千问播报 API Key")
                 required(resolved.modelId, R.string.voice_i18n_field_tts_model, "语音模型")
@@ -150,6 +164,7 @@ internal fun validateSpeechSettings(
     } else {
         val resolved = SpeechModelCatalog.resolveAsr(settings)
         when (settings.asr) {
+            AsrProvider.SYSTEM -> Unit
             AsrProvider.MIMO -> {
                 required(secrets.mimoAsr, R.string.voice_i18n_field_mimo_asr_api_key, "MiMo 识别 API Key")
                 required(resolved.modelId, R.string.voice_i18n_field_asr_model, "识别模型")
