@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.ui.state.description
 import io.github.mangi.eta.ui.state.rememberDeviceCapabilities
 import io.github.mangi.eta.ui.components.FooterHint
@@ -25,14 +26,41 @@ fun SystemEnhanceScreen(
 ) {
     val context = LocalContext.current
     val capabilities = rememberDeviceCapabilities()
-    val canRequestRoot = capabilities.root.suPresent && !capabilities.root.isGranted
+    val shouldRequestRoot = !capabilities.root.isGranted
     val rootButtonText = stringResource(
-        if (canRequestRoot) R.string.capability_root_request else R.string.capability_root_refresh,
+        if (shouldRequestRoot && capabilities.root.suPresent) {
+            R.string.capability_root_request
+        } else if (shouldRequestRoot) {
+            R.string.capability_root_refresh
+        } else {
+            R.string.capability_root_refresh
+        },
     )
+    // 未获取 Root 时点击始终发起显式探测（explicit=true），避免 KernelSU / 临时 Root 隐藏 su 文件导致刷新按钮死锁。
     val onRootAction: () -> Unit = {
         onAction(
-            if (canRequestRoot) AgentSystemEnhanceAction.RequestRoot else AgentSystemEnhanceAction.RefreshRoot,
+            if (shouldRequestRoot) AgentSystemEnhanceAction.RequestRoot else AgentSystemEnhanceAction.RefreshRoot,
         )
+    }
+    val vdStatusLine = when {
+        capabilities.root.isGranted && capabilities.xposedConnected ->
+            stringResource(R.string.capability_vd_status_root_and_lsposed)
+        capabilities.root.isGranted ->
+            stringResource(R.string.capability_vd_status_root)
+        capabilities.xposedConnected ->
+            stringResource(R.string.capability_vd_status_lsposed)
+        else ->
+            stringResource(R.string.capability_vd_status_unavailable)
+    }
+    val vdLastDiag = VirtualDisplayController.lastDiagnosticSummary
+    val vdSummary = buildString {
+        append(stringResource(R.string.capability_hook_virtual_display_summary))
+        append('\n')
+        append(vdStatusLine)
+        if (!vdLastDiag.isNullOrBlank()) {
+            append(" · ")
+            append(vdLastDiag)
+        }
     }
 
     ScaffoldPage(
@@ -111,7 +139,7 @@ fun SystemEnhanceScreen(
                 )
                 BasicComponent(
                     title = stringResource(R.string.capability_hook_virtual_display),
-                    summary = stringResource(R.string.capability_hook_virtual_display_summary),
+                    summary = vdSummary,
                 )
             }
             FooterHint(

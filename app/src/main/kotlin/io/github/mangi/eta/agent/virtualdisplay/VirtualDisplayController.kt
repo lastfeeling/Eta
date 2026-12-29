@@ -59,6 +59,10 @@ internal object VirtualDisplayController {
     @Volatile
     private var highFrequencyPreview: Boolean = false
 
+    @Volatile
+    var lastDiagnosticSummary: String? = null
+        private set
+
     private var displayResources: VirtualDisplaySessionResources? = null
     private var latestFullBitmap: Bitmap? = null
     private var lastUiFrameAtElapsedMs: Long = 0L
@@ -121,7 +125,13 @@ internal object VirtualDisplayController {
                 frames.setOnImageAvailableListener(::onFrameAvailable, handler)
                 if (rootAvailable()) {
                     rootBridge = RootVirtualDisplayBridge.create(
-                        appContext, frames.surface, width, height, densityDpi, rootAvailable,
+                        appContext = appContext,
+                        surface = frames.surface,
+                        width = width,
+                        height = height,
+                        densityDpi = densityDpi,
+                        rootAvailable = rootAvailable,
+                        onFailureDiagnostic = { lastDiagnosticSummary = it },
                     ) { process ->
                         val ownsSession = synchronized(lock) {
                             sessionState.isCurrent(token) && displayResources?.bridge?.process === process
@@ -130,11 +140,23 @@ internal object VirtualDisplayController {
                     }
                 }
                 val id = rootBridge?.displayId ?: run {
-                    if (EtaApp.serviceInstance == null) return null
+                    if (EtaApp.serviceInstance == null) {
+                        if (lastDiagnosticSummary.isNullOrBlank()) {
+                            lastDiagnosticSummary = if (rootAvailable()) {
+                                "root_bridge_unavailable"
+                            } else {
+                                "root_and_lsposed_unavailable"
+                            }
+                        }
+                        return null
+                    }
                     inProcessDisplay = tryCreateInProcessVirtualDisplay(
                         appContext, frames.surface, width, height, densityDpi,
                     )
-                    inProcessDisplay?.display?.displayId ?: return null
+                    inProcessDisplay?.display?.displayId ?: run {
+                        lastDiagnosticSummary = "in_process_create_virtual_display_failed"
+                        return null
+                    }
                 }
                 listener = object : DisplayManager.DisplayListener {
                     override fun onDisplayAdded(displayId: Int) = Unit
@@ -151,12 +173,12 @@ internal object VirtualDisplayController {
                 if (!isDisplayUsable(manager, id)) {
                     val display = runCatching { manager.getDisplay(id) }.getOrNull()
                     val flags = display?.flags ?: 0
-                    AndroidAgentLogger.warn(
-                        "Virtual display rejected: displayId=$id reason=DISPLAY_NOT_USABLE " +
-                            "present=${display != null} valid=${display?.isValid == true} " +
-                            "flags=0x${Integer.toHexString(flags)} " +
-                            "missing=${CanvasRoutingPolicy.missingDisplayFlagsDescription(flags)}",
-                    )
+                    val diagnostic = "Virtual display rejected: displayId=$id reason=DISPLAY_NOT_USABLE " +
+                        "present=${display != null} valid=${display?.isValid == true} " +
+                        "flags=0x${Integer.toHexString(flags)} " +
+                        "missing=${CanvasRoutingPolicy.missingDisplayFlagsDescription(flags)}"
+                    lastDiagnosticSummary = diagnostic
+                    AndroidAgentLogger.warn(diagnostic)
                     return null
                 }
                 synchronized(lock) {
@@ -170,12 +192,15 @@ internal object VirtualDisplayController {
                         width = width,
                         height = height,
                     )
+                    lastDiagnosticSummary = null
                     accepted = true
                 }
                 AndroidAgentLogger.info("Virtual display ready: displayId=$id size=${width}x$height")
                 return id
             } catch (exception: Exception) {
-                AndroidAgentLogger.warn("Virtual display creation failed: type=${exception.safeLogType()}")
+                val diagnostic = "Virtual display creation failed: type=${exception.safeLogType()}"
+                lastDiagnosticSummary = diagnostic
+                AndroidAgentLogger.warn(diagnostic)
                 return null
             } finally {
                 if (!accepted) {
@@ -755,7 +780,16 @@ internal object VirtualDisplayController {
                 .put("package_name", packageName)
                 .toString() + "\n"
             val supervisor = ShellProcessSupervisor(rootAvailable = rootAvailable)
+            var managedBySupervisor = true
             val proc = supervisor.startShellProcess("root", cmd, mergeStderr = true)
+                ?: run {
+                    managedBySupervisor = false
+                    runCatching {
+                        RootAccess.processBuilder("exec $cmd")
+                            .redirectErrorStream(true)
+                            .start()
+                    }.getOrNull()
+                }
             if (proc != null) {
                 val bridgeResult = try {
                     proc.outputStream.write(req.toByteArray(Charsets.UTF_8))
@@ -772,9 +806,14 @@ internal object VirtualDisplayController {
                         errorType = throwable.safeLogType(),
                     )
                 } finally {
-                    supervisor.beginClosing()
-                    if (proc.isAlive) supervisor.terminateAndReap(proc) else supervisor.reapProcess(proc)
-                    supervisor.unregisterProcess(proc)
+                    if (managedBySupervisor) {
+                        supervisor.beginClosing()
+                        if (proc.isAlive) supervisor.terminateAndReap(proc) else supervisor.reapProcess(proc)
+                        supervisor.unregisterProcess(proc)
+                    } else {
+                        if (proc.isAlive) runCatching { proc.destroyForcibly() }.getOrNull()
+                        runCatching { proc.inputStream.close() }.getOrNull()
+                    }
                 }
                 if (bridgeResult.ok) {
                     return HandoffMoveOutcome(

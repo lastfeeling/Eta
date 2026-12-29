@@ -36,5 +36,15 @@ class RootVirtualDisplayBridgeDiagnosticTest {
         )
         assertTrue(summary.contains("awaited=false"))
         assertTrue(summary.contains("alive=true"))
+
+        val withOutput = RootVirtualDisplayBridge.formatFailureSummary(
+            resultLine = null,
+            awaited = true,
+            resolvedDisplayId = null,
+            disconnected = true,
+            alive = false,
+            rawOutputSnippet = "app_process: permission denied",
+        )
+        assertTrue(withOutput.contains("output=app_process: permission denied"))
     }
 }

@@ -7,6 +7,7 @@ import android.os.Build
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionClient
+import io.github.mangi.eta.agent.accessibility.AccessibilitySelfHealer
 import io.github.mangi.eta.agent.appfunctions.AppFunctionNativeBridge
 import io.github.mangi.eta.agent.appfunctions.AppFunctionsTool
 import io.github.mangi.eta.agent.device.AgentNotificationHistoryService
@@ -177,7 +178,7 @@ internal data class AgentToolCapabilities(
                 rootState = root,
                 lsposedAvailable = EtaApp.serviceInstance != null,
                 accessibilityAvailable = AgentAccessibilityService.isAvailable(),
-                accessibilityRecoveryAvailable = EtaApp.serviceInstance != null &&
+                accessibilityRecoveryAvailable = AccessibilitySelfHealer.canSelfHeal(context) &&
                     AccessibilityProtectionClient.isEnabled(context),
                 notificationsAllowed = AgentNotificationHistoryService.isEnabled(context),
                 usageAllowed = AgentPersonalContextTools.hasUsageAccess(context),

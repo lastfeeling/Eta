@@ -318,4 +318,8 @@
   <string name="chat_sources_open_failed">無法開啟該連結</string>
   <string name="accessibility_auto_enabled_toast">已自動開啟無障礙服務並啟用背景斷線自動恢復</string>
   <string name="accessibility_keep_alive_unavailable_hint">自動恢復需授予 Root、透過 ADB/Shizuku 授予 WRITE_SECURE_SETTINGS 或啟用 LSPosed system 作用範圍；免 Root 裝置請在多工介面鎖定 Eta</string>
+  <string name="capability_vd_status_root_and_lsposed">目前狀態：已就緒（Root + LSPosed 通道）</string>
+  <string name="capability_vd_status_root">目前狀態：已就緒（Root 通道）</string>
+  <string name="capability_vd_status_lsposed">目前狀態：已就緒（LSPosed 通道）</string>
+  <string name="capability_vd_status_unavailable">目前狀態：未就緒（需授予 Root 或啟用 LSPosed 系統框架）</string>
 </resources>

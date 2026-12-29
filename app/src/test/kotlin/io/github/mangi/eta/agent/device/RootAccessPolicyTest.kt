@@ -123,6 +123,63 @@ class RootAccessPolicyTest {
         assertFalse(shouldAutoRetryOnUse(RootAccessStatus.UNAVAILABLE, wasGranted = false, elapsedSinceLastRetryMs = 10_000L))
     }
 
+    @Test fun probePrefixesOrderMountMasterFallbacksAndExtraPaths() {
+        val prefixes = buildProbeSuPrefixes(
+            currentPrefix = listOf("su", "-mm", "-c"),
+            discoveredPaths = listOf("/debug_ramdisk/su"),
+        )
+        assertEquals(
+            listOf(
+                listOf("su", "-mm", "-c"),
+                listOf("su", "-M", "-c"),
+                listOf("su", "-c"),
+                listOf("/debug_ramdisk/su", "-mm", "-c"),
+                listOf("/debug_ramdisk/su", "-M", "-c"),
+                listOf("/debug_ramdisk/su", "-c"),
+            ),
+            prefixes,
+        )
+    }
+
+    @Test fun suPrefixFallbackTriggersOnFlagRejectionOrUnavailableButRespectsExplicitPolicyDenial() {
+        val invalidFlag = BoundedRootCommandExecutor.Result(
+            exitCode = 1,
+            stdout = "",
+            stderr = "su: invalid option -- 'm'\nUsage: su [-c cmd]",
+            timedOut = false,
+            truncated = false,
+        )
+        val unavailable = BoundedRootCommandExecutor.Result.failed("ROOT_UNAVAILABLE")
+        val policyDenied = BoundedRootCommandExecutor.Result(
+            exitCode = 13,
+            stdout = "",
+            stderr = "Permission denied",
+            timedOut = false,
+            truncated = false,
+        )
+        val timedOut = BoundedRootCommandExecutor.Result(
+            exitCode = -2,
+            stdout = "",
+            stderr = "",
+            timedOut = true,
+            truncated = false,
+        )
+        val granted = BoundedRootCommandExecutor.Result(
+            exitCode = 0,
+            stdout = "0\n",
+            stderr = "",
+            timedOut = false,
+            truncated = false,
+            rootGranted = true,
+        )
+
+        assertTrue(shouldFallbackToNextSuPrefix(invalidFlag))
+        assertTrue(shouldFallbackToNextSuPrefix(unavailable))
+        assertFalse(shouldFallbackToNextSuPrefix(policyDenied))
+        assertFalse(shouldFallbackToNextSuPrefix(timedOut))
+        assertFalse(shouldFallbackToNextSuPrefix(granted))
+    }
+
     private object NoopAgentLogger : AgentLogger {
         override fun debug(message: () -> String) = Unit
         override fun info(message: String) = Unit

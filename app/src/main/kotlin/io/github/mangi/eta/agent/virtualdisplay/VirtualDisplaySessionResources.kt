@@ -6,6 +6,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.os.HandlerThread
 import io.github.mangi.eta.agent.device.DeviceToolContract
+import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -48,7 +49,7 @@ internal class VirtualDisplaySessionResources(
 internal class RootVirtualDisplayBridge private constructor(
     val displayId: Int,
     val process: Process,
-    private val supervisor: ShellProcessSupervisor,
+    private val supervisor: ShellProcessSupervisor?,
     private val disconnected: AtomicBoolean,
 ) {
     val isAlive: Boolean
@@ -62,15 +63,29 @@ internal class RootVirtualDisplayBridge private constructor(
         } catch (_: Exception) {
             // 断开的管道交给下面的进程树回收处理。
         }
-        supervisor.beginClosing()
-        try {
-            if (process.isAlive) supervisor.terminateAndReap(process) else supervisor.reapProcess(process)
-        } finally {
-            supervisor.unregisterProcess(process)
+        val managed = supervisor
+        if (managed != null) {
+            managed.beginClosing()
+            try {
+                if (process.isAlive) managed.terminateAndReap(process) else managed.reapProcess(process)
+            } finally {
+                managed.unregisterProcess(process)
+            }
+        } else {
+            runCatching { process.waitFor(400L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (process.isAlive) {
+                runCatching { process.destroy() }.getOrNull()
+                runCatching { process.waitFor(250L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            }
+            if (process.isAlive) runCatching { process.destroyForcibly() }.getOrNull()
+            runCatching { process.inputStream.close() }.getOrNull()
+            runCatching { process.errorStream.close() }.getOrNull()
         }
     }
 
     companion object {
+        private const val BRIDGE_READY_TIMEOUT_SECONDS = 8L
+
         fun create(
             appContext: Context,
             surface: android.view.Surface,
@@ -78,22 +93,45 @@ internal class RootVirtualDisplayBridge private constructor(
             height: Int,
             densityDpi: Int,
             rootAvailable: () -> Boolean,
+            onFailureDiagnostic: (String) -> Unit = {},
             onDisconnected: (Process) -> Unit,
         ): RootVirtualDisplayBridge? {
             val token = VirtualDisplaySurfaceRegistry.register(surface)
             val supervisor = ShellProcessSupervisor(rootAvailable = rootAvailable)
+            var managedBySupervisor = true
             var process: Process? = null
             var accepted = false
             try {
                 val apkPath = appContext.applicationInfo.sourceDir
                 val command = "CLASSPATH=${DeviceToolContract.quote(apkPath)} app_process /system/bin " +
                     "io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayCommandMain"
-                val started = supervisor.startShellProcess("root", command, mergeStderr = true) ?: return null
+                val started = supervisor.startShellProcess("root", command, mergeStderr = true)
+                    ?: run {
+                        managedBySupervisor = false
+                        if (!rootAvailable()) {
+                            onFailureDiagnostic("root_unavailable")
+                            return null
+                        }
+                        AndroidAgentLogger.warn(
+                            "Virtual display supervisor launch returned null; falling back to direct RootAccess exec",
+                        )
+                        runCatching {
+                            RootAccess.processBuilder("exec $command")
+                                .redirectErrorStream(true)
+                                .start()
+                        }.getOrElse { throwable ->
+                            val msg = "direct_root_launch_failed:${throwable.safeLogType()}"
+                            AndroidAgentLogger.warn("Virtual display bridge start failed: $msg")
+                            onFailureDiagnostic(msg)
+                            return null
+                        }
+                    }
                 process = started
                 val readyLatch = CountDownLatch(1)
                 val disconnected = AtomicBoolean(false)
                 var resolvedDisplayId: Int? = null
                 var failureResultLine: String? = null
+                val rawOutputLines = ArrayDeque<String>()
                 val payload = JSONObject()
                     .put("action", "hold_display")
                     .put("user_id", DeviceToolContract.appUserId(appContext))
@@ -115,6 +153,11 @@ internal class RootVirtualDisplayBridge private constructor(
                                 } else if (line.startsWith(VirtualDisplayCommandMain.RESULT_PREFIX)) {
                                     failureResultLine = line
                                     readyLatch.countDown()
+                                } else if (line.isNotBlank()) {
+                                    synchronized(rawOutputLines) {
+                                        if (rawOutputLines.size >= 6) rawOutputLines.removeFirst()
+                                        rawOutputLines.addLast(line.trim().take(160))
+                                    }
                                 }
                             }
                         }
@@ -129,7 +172,7 @@ internal class RootVirtualDisplayBridge private constructor(
                 started.outputStream.write(payload.toByteArray(Charsets.UTF_8))
                 started.outputStream.flush()
                 val awaited = try {
-                    readyLatch.await(4, TimeUnit.SECONDS)
+                    readyLatch.await(BRIDGE_READY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     false
@@ -138,31 +181,51 @@ internal class RootVirtualDisplayBridge private constructor(
                 if (!awaited || id == null || !CanvasRoutingPolicy.isVirtualDisplay(id) ||
                     disconnected.get() || !started.isAlive
                 ) {
-                    AndroidAgentLogger.warn(
-                        formatFailureSummary(
-                            resultLine = failureResultLine,
-                            awaited = awaited,
-                            resolvedDisplayId = id,
-                            disconnected = disconnected.get(),
-                            alive = started.isAlive,
-                        ),
+                    val snippet = synchronized(rawOutputLines) {
+                        rawOutputLines.joinToString(" | ").take(240)
+                    }
+                    val summary = formatFailureSummary(
+                        resultLine = failureResultLine,
+                        awaited = awaited,
+                        resolvedDisplayId = id,
+                        disconnected = disconnected.get(),
+                        alive = started.isAlive,
+                        rawOutputSnippet = snippet,
                     )
+                    AndroidAgentLogger.warn(summary)
+                    onFailureDiagnostic(summary)
                     return null
                 }
                 accepted = true
-                return RootVirtualDisplayBridge(id, started, supervisor, disconnected)
+                return RootVirtualDisplayBridge(
+                    displayId = id,
+                    process = started,
+                    supervisor = if (managedBySupervisor) supervisor else null,
+                    disconnected = disconnected,
+                )
             } catch (exception: Exception) {
-                AndroidAgentLogger.warn("Virtual display bridge failed: type=${exception.safeLogType()}")
+                val summary = "Virtual display bridge failed: type=${exception.safeLogType()}"
+                AndroidAgentLogger.warn(summary)
+                onFailureDiagnostic(summary)
                 return null
             } finally {
                 VirtualDisplaySurfaceRegistry.unregister(token)
                 if (!accepted) {
-                    supervisor.beginClosing()
-                    process?.let { failed ->
-                        try {
-                            if (failed.isAlive) supervisor.terminateAndReap(failed) else supervisor.reapProcess(failed)
-                        } finally {
-                            supervisor.unregisterProcess(failed)
+                    if (managedBySupervisor) {
+                        supervisor.beginClosing()
+                        process?.let { failed ->
+                            try {
+                                if (failed.isAlive) supervisor.terminateAndReap(failed) else supervisor.reapProcess(failed)
+                            } finally {
+                                supervisor.unregisterProcess(failed)
+                            }
+                        }
+                    } else {
+                        process?.let { failed ->
+                            runCatching { failed.outputStream.close() }.getOrNull()
+                            if (failed.isAlive) runCatching { failed.destroyForcibly() }.getOrNull()
+                            runCatching { failed.inputStream.close() }.getOrNull()
+                            runCatching { failed.errorStream.close() }.getOrNull()
                         }
                     }
                 }
@@ -175,6 +238,7 @@ internal class RootVirtualDisplayBridge private constructor(
             resolvedDisplayId: Int?,
             disconnected: Boolean,
             alive: Boolean,
+            rawOutputSnippet: String = "",
         ): String {
             val rawJson = resultLine?.removePrefix(VirtualDisplayCommandMain.RESULT_PREFIX)?.trim()
             val parsed = rawJson?.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -187,13 +251,15 @@ internal class RootVirtualDisplayBridge private constructor(
                     if (parsed.has("actual_policy")) add("actualPolicy=${parsed.opt("actual_policy")}")
                     parsed.optString("error_type").takeIf { it.isNotBlank() }?.let { add("errorType=$it") }
                     parsed.optString("type").takeIf { it.isNotBlank() }?.let { add("type=$it") }
+                    parsed.optString("detail").takeIf { it.isNotBlank() }?.let { add("detail=$it") }
                     if (parsed.has("uid")) add("uid=${parsed.opt("uid")}")
                 }
                 if (parts.isNotEmpty()) {
                     return "Virtual display bridge rejected: ${parts.joinToString(" ")}"
                 }
             }
-            return "Virtual display bridge rejected: awaited=$awaited displayId=$resolvedDisplayId disconnected=$disconnected alive=$alive"
+            val extra = rawOutputSnippet.takeIf { it.isNotBlank() }?.let { " output=$it" }.orEmpty()
+            return "Virtual display bridge rejected: awaited=$awaited displayId=$resolvedDisplayId disconnected=$disconnected alive=$alive$extra"
         }
     }
 }

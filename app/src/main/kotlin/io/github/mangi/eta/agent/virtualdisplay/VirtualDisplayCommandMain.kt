@@ -10,6 +10,7 @@ import android.view.Surface
 import io.github.mangi.eta.agent.accessibility.AccessibilityProtectionProtocol
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.lang.reflect.InvocationTargetException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.exitProcess
@@ -30,7 +31,7 @@ internal object VirtualDisplaySurfaceRegistry {
     )
 
     private val entries = ConcurrentHashMap<String, Entry>()
-    private const val TOKEN_TTL_MS = 15_000L
+    private const val TOKEN_TTL_MS = 20_000L
 
     fun register(surface: Surface): String {
         pruneExpired()
@@ -76,13 +77,30 @@ internal object VirtualDisplayCommandMain {
     @Volatile
     private var retainedSurface: Surface? = null
 
+    private data class SurfaceAcquireResult(
+        val surface: Surface? = null,
+        val errorType: String = "",
+        val detail: String = "",
+    )
+
+    private data class CreateDisplayResult(
+        val display: android.hardware.display.VirtualDisplay? = null,
+        val errorType: String = "",
+        val detail: String = "",
+    )
+
     @JvmStatic
     @Suppress("DEPRECATION")
     fun main(args: Array<String>) {
         try {
             val uid = Process.myUid()
             if (uid != Process.ROOT_UID && uid != Process.SYSTEM_UID) {
-                println(RESULT_PREFIX + JSONObject().put("ok", false).put("code", "ROOT_REQUIRED"))
+                println(
+                    RESULT_PREFIX + JSONObject()
+                        .put("ok", false)
+                        .put("code", "ROOT_REQUIRED")
+                        .put("uid", uid),
+                )
                 exitProcess(1)
             }
             exemptHiddenApis()
@@ -104,11 +122,15 @@ internal object VirtualDisplayCommandMain {
                 }
             }
         } catch (t: Throwable) {
+            val root = unwrapCause(t)
             println(
                 RESULT_PREFIX + JSONObject()
                     .put("ok", false)
                     .put("code", "BRIDGE_ERROR")
-                    .put("type", t.javaClass.simpleName),
+                    .put("type", root.javaClass.simpleName)
+                    .apply {
+                        root.message?.takeIf { it.isNotBlank() }?.let { put("detail", it.take(140)) }
+                    },
             )
             exitProcess(1)
         }
@@ -121,19 +143,42 @@ internal object VirtualDisplayCommandMain {
         val height = request.optInt("height", 2400).coerceIn(320, 4096)
         val densityDpi = request.optInt("density_dpi", 420).coerceIn(120, 960)
 
-        val surface = acquireSurfaceFromApp(userId, token)
+        val surfaceResult = acquireSurfaceFromApp(userId, token)
+        val surface = surfaceResult.surface
         if (surface == null || !surface.isValid) {
-            println(RESULT_PREFIX + JSONObject().put("ok", false).put("code", "SURFACE_UNAVAILABLE"))
+            println(
+                RESULT_PREFIX + JSONObject()
+                    .put("ok", false)
+                    .put("code", "SURFACE_UNAVAILABLE")
+                    .put("uid", Process.myUid())
+                    .apply {
+                        if (surfaceResult.errorType.isNotBlank()) put("error_type", surfaceResult.errorType)
+                        if (surfaceResult.detail.isNotBlank()) put("detail", surfaceResult.detail)
+                    },
+            )
             exitProcess(1)
         }
 
-        // 优先切换至 SYSTEM_UID (1000) 以通过 DisplayManagerService 对 ADD_TRUSTED_DISPLAY 与 CAPTURE_VIDEO_OUTPUT 的校验
+        // 优先切换至 SYSTEM_UID (1000) / SYSTEM_GID 以通过 DisplayManagerService 对 ADD_TRUSTED_DISPLAY 与 AppOps 的校验
         switchToSystemUidIfPossible()
 
-        val virtualDisplay = createTrustedVirtualDisplay(surface, width, height, densityDpi)
+        // Android 16/17 app_process 未经过 Zygote bindApplication，需先初始化 ApplicationSharedMemory 再触发 systemMain()
+        ensureApplicationSharedMemoryInitialized()
+
+        val createResult = createTrustedVirtualDisplay(surface, width, height, densityDpi)
+        val virtualDisplay = createResult.display
         if (virtualDisplay == null) {
             surface.release()
-            println(RESULT_PREFIX + JSONObject().put("ok", false).put("code", "CREATE_DISPLAY_FAILED"))
+            println(
+                RESULT_PREFIX + JSONObject()
+                    .put("ok", false)
+                    .put("code", "CREATE_DISPLAY_FAILED")
+                    .put("uid", Process.myUid())
+                    .apply {
+                        if (createResult.errorType.isNotBlank()) put("error_type", createResult.errorType)
+                        if (createResult.detail.isNotBlank()) put("detail", createResult.detail)
+                    },
+            )
             exitProcess(1)
         }
 
@@ -222,16 +267,16 @@ internal object VirtualDisplayCommandMain {
                 "Landroid/view/",
                 "Landroid/hardware/display/",
                 "Landroid/app/",
+                "Lcom/android/internal/os/",
             )
         }
     }
 
     @Suppress("DEPRECATION")
     private fun switchToSystemUidIfPossible() {
-        runCatching {
-            if (Process.myUid() == Process.ROOT_UID) {
-                android.system.Os.setuid(Process.SYSTEM_UID)
-            }
+        if (Process.myUid() == Process.ROOT_UID) {
+            runCatching { android.system.Os.setgid(Process.SYSTEM_UID) }
+            runCatching { android.system.Os.setuid(Process.SYSTEM_UID) }
         }
     }
 
@@ -246,10 +291,10 @@ internal object VirtualDisplayCommandMain {
             CanvasRoutingPolicy.applyDisplayImePolicyHide(
                 wms = wms,
                 displayId = displayId,
-                retryDelaysMs = longArrayOf(15L, 30L, 50L),
+                retryDelaysMs = longArrayOf(20L, 40L, 80L, 160L),
             )
         } catch (exception: Exception) {
-            val cause = (exception as? java.lang.reflect.InvocationTargetException)?.cause ?: exception
+            val cause = unwrapCause(exception)
             CanvasRoutingPolicy.ImePolicyCheckResult(
                 ok = false,
                 reason = "WMS_LOOKUP_EXCEPTION",
@@ -288,62 +333,81 @@ internal object VirtualDisplayCommandMain {
         }
     }
 
-    private fun acquireSurfaceFromApp(userId: Int, surfaceToken: String): Surface? {
-        val activityManager = Class.forName("android.app.ActivityManager")
-            .getMethod("getService")
-            .invoke(null) ?: return null
-        val iActivityManager = Class.forName("android.app.IActivityManager")
-        val iContentProvider = Class.forName("android.content.IContentProvider")
-        val binderToken: IBinder = Binder()
-        val holder = iActivityManager.getMethod(
-            "getContentProviderExternal",
-            String::class.java,
-            Int::class.javaPrimitiveType,
-            IBinder::class.java,
-            String::class.java,
-        ).invoke(
-            activityManager,
-            AccessibilityProtectionProtocol.HEALTH_AUTHORITY,
-            userId,
-            binderToken,
-            "EtaVirtualDisplay",
-        ) ?: return null
-
+    private fun acquireSurfaceFromApp(userId: Int, surfaceToken: String): SurfaceAcquireResult {
         return try {
-            val provider = holder.javaClass.getField("provider").get(holder) ?: return null
-            val attribution = android.content.AttributionSource.Builder(Process.myUid())
-                .setPackageName("root")
-                .build()
-            val extras = AccessibilityProtectionProtocol.request().apply {
-                putString(AccessibilityProtectionProtocol.EXTRA_SURFACE_TOKEN, surfaceToken)
-            }
-            val callMethod = iContentProvider.methods.firstOrNull {
-                it.name == "call" && it.parameterCount == 5
-            } ?: return null
-            val reply = callMethod.invoke(
-                provider,
-                attribution,
+            val activityManager = Class.forName("android.app.ActivityManager")
+                .getMethod("getService")
+                .invoke(null)
+                ?: return SurfaceAcquireResult(detail = "ActivityManager.getService returned null")
+            val iActivityManager = Class.forName("android.app.IActivityManager")
+            val iContentProvider = Class.forName("android.content.IContentProvider")
+            val binderToken: IBinder = Binder()
+            val holder = iActivityManager.getMethod(
+                "getContentProviderExternal",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                IBinder::class.java,
+                String::class.java,
+            ).invoke(
+                activityManager,
                 AccessibilityProtectionProtocol.HEALTH_AUTHORITY,
-                AccessibilityProtectionProtocol.VIRTUAL_DISPLAY_SURFACE_METHOD,
-                null,
-                extras,
-            ) as? Bundle ?: return null
-            reply.classLoader = Surface::class.java.classLoader
-            reply.getParcelable(AccessibilityProtectionProtocol.EXTRA_SURFACE, Surface::class.java)
-        } finally {
-            runCatching {
-                iActivityManager.getMethod(
-                    "removeContentProviderExternalAsUser",
-                    String::class.java,
-                    IBinder::class.java,
-                    Int::class.javaPrimitiveType,
-                ).invoke(
-                    activityManager,
+                userId,
+                binderToken,
+                "EtaVirtualDisplay",
+            ) ?: return SurfaceAcquireResult(detail = "getContentProviderExternal returned null")
+
+            try {
+                val provider = holder.javaClass.getField("provider").get(holder)
+                    ?: return SurfaceAcquireResult(detail = "ContentProviderHolder.provider is null")
+                val callerPackage = if (Process.myUid() == Process.SYSTEM_UID) "android" else "root"
+                val attribution = android.content.AttributionSource.Builder(Process.myUid())
+                    .setPackageName(callerPackage)
+                    .build()
+                val extras = AccessibilityProtectionProtocol.request().apply {
+                    putString(AccessibilityProtectionProtocol.EXTRA_SURFACE_TOKEN, surfaceToken)
+                }
+                val callMethod = iContentProvider.methods.firstOrNull {
+                    it.name == "call" && it.parameterCount == 5
+                } ?: return SurfaceAcquireResult(detail = "IContentProvider.call(5) not found")
+                val reply = callMethod.invoke(
+                    provider,
+                    attribution,
                     AccessibilityProtectionProtocol.HEALTH_AUTHORITY,
-                    binderToken,
-                    userId,
+                    AccessibilityProtectionProtocol.VIRTUAL_DISPLAY_SURFACE_METHOD,
+                    null,
+                    extras,
+                ) as? Bundle ?: return SurfaceAcquireResult(detail = "provider.call returned null")
+                reply.classLoader = Surface::class.java.classLoader
+                val surface = reply.getParcelable(
+                    AccessibilityProtectionProtocol.EXTRA_SURFACE,
+                    Surface::class.java,
                 )
+                if (surface == null) {
+                    SurfaceAcquireResult(detail = "bundle missing surface")
+                } else {
+                    SurfaceAcquireResult(surface = surface)
+                }
+            } finally {
+                runCatching {
+                    iActivityManager.getMethod(
+                        "removeContentProviderExternalAsUser",
+                        String::class.java,
+                        IBinder::class.java,
+                        Int::class.javaPrimitiveType,
+                    ).invoke(
+                        activityManager,
+                        AccessibilityProtectionProtocol.HEALTH_AUTHORITY,
+                        binderToken,
+                        userId,
+                    )
+                }
             }
+        } catch (t: Throwable) {
+            val root = unwrapCause(t)
+            SurfaceAcquireResult(
+                errorType = root.javaClass.simpleName,
+                detail = root.message.orEmpty().take(140),
+            )
         }
     }
 
@@ -353,38 +417,65 @@ internal object VirtualDisplayCommandMain {
         width: Int,
         height: Int,
         densityDpi: Int,
-    ): android.hardware.display.VirtualDisplay? = runCatching {
-        val activityThreadClass = Class.forName("android.app.ActivityThread")
-        val thread = activityThreadClass.getMethod("systemMain").invoke(null)
-        val systemContext = activityThreadClass.getMethod("getSystemContext").invoke(thread) as android.content.Context
-        val config = android.hardware.display.VirtualDisplayConfig.Builder(
-            CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
-            width,
-            height,
-            densityDpi,
-        )
-            .setSurface(surface)
-            .setFlags(CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS)
-            .build()
-        val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
-        val dmg = dmgClass.getMethod("getInstance").invoke(null)
-        val createMethod = dmgClass.methods.firstOrNull {
-            it.name == "createVirtualDisplay" &&
-                it.parameterCount >= 3 &&
-                it.parameterTypes[0] == android.content.Context::class.java &&
-                it.parameterTypes[2] == android.hardware.display.VirtualDisplayConfig::class.java
-        }
-        if (createMethod != null) {
-            val args = arrayOfNulls<Any?>(createMethod.parameterCount)
-            args[0] = systemContext
-            args[1] = null // MediaProjection
-            args[2] = config
-            createMethod.invoke(dmg, *args) as? android.hardware.display.VirtualDisplay
-        } else {
+    ): CreateDisplayResult {
+        return try {
+            val activityThreadClass = Class.forName("android.app.ActivityThread")
+            val thread = activityThreadClass.getMethod("systemMain").invoke(null)
+            val systemContext = activityThreadClass.getMethod("getSystemContext")
+                .invoke(thread) as android.content.Context
+            val config = android.hardware.display.VirtualDisplayConfig.Builder(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+            )
+                .setSurface(surface)
+                .setFlags(CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS)
+                .build()
+            val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
+            val dmg = dmgClass.getMethod("getInstance").invoke(null)
+            val createMethod = dmgClass.methods.firstOrNull {
+                it.name == "createVirtualDisplay" &&
+                    it.parameterCount >= 3 &&
+                    it.parameterTypes[0] == android.content.Context::class.java &&
+                    it.parameterTypes[2] == android.hardware.display.VirtualDisplayConfig::class.java
+            }
+            var firstError: Throwable? = null
+            if (createMethod != null) {
+                try {
+                    val args = arrayOfNulls<Any?>(createMethod.parameterCount)
+                    args[0] = systemContext
+                    args[1] = null // MediaProjection
+                    args[2] = config
+                    val created = createMethod.invoke(dmg, *args) as? android.hardware.display.VirtualDisplay
+                    if (created != null) return CreateDisplayResult(display = created)
+                } catch (t: Throwable) {
+                    firstError = unwrapCause(t)
+                }
+            }
             val dm = systemContext.getSystemService(android.hardware.display.DisplayManager::class.java)
-            dm?.createVirtualDisplay(config)
+            val fallback = try {
+                dm?.createVirtualDisplay(config)
+            } catch (t: Throwable) {
+                if (firstError == null) firstError = unwrapCause(t)
+                null
+            }
+            if (fallback != null) {
+                CreateDisplayResult(display = fallback)
+            } else {
+                CreateDisplayResult(
+                    errorType = firstError?.javaClass?.simpleName.orEmpty(),
+                    detail = firstError?.message.orEmpty().take(140),
+                )
+            }
+        } catch (t: Throwable) {
+            val root = unwrapCause(t)
+            CreateDisplayResult(
+                errorType = root.javaClass.simpleName,
+                detail = root.message.orEmpty().take(140),
+            )
         }
-    }.getOrNull()
+    }
 
     private fun moveTaskToMainDisplay(request: JSONObject): JSONObject {
         val displayId = request.optInt("display_id", Display.INVALID_DISPLAY)
@@ -397,4 +488,7 @@ internal object VirtualDisplayCommandMain {
             focusAfterMove = true,
         ).toJson()
     }
+
+    private fun unwrapCause(t: Throwable): Throwable =
+        (t as? InvocationTargetException)?.cause ?: t
 }

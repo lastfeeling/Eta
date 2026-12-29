@@ -329,4 +329,8 @@
   <string name="chat_sources_open_failed">Unable to open link</string>
   <string name="accessibility_auto_enabled_toast">Accessibility service enabled automatically</string>
   <string name="accessibility_keep_alive_unavailable_hint">Auto-recovery requires Root, granting WRITE_SECURE_SETTINGS via ADB/Shizuku, or LSPosed system scope; on rootless devices, lock Eta in Recents</string>
+  <string name="capability_vd_status_root_and_lsposed">Status: Ready (Root + LSPosed)</string>
+  <string name="capability_vd_status_root">Status: Ready (Root backend)</string>
+  <string name="capability_vd_status_lsposed">Status: Ready (LSPosed backend)</string>
+  <string name="capability_vd_status_unavailable">Status: Unavailable (grant Root or enable LSPosed system scope)</string>
 </resources>

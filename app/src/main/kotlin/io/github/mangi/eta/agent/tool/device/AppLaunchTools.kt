@@ -166,6 +166,11 @@ internal class AppLaunchTools(
             .put("launch_status", verification.launchStatus)
             .put("window_observation", verification.toJson())
             .apply {
+                if (canvasReason == "virtual_create_failed" || canvasReason == "backend_unavailable") {
+                    val diag = VirtualDisplayController.lastDiagnosticSummary
+                        ?: "root=${RootAccess.state.value.status.name.lowercase()} lsposed=${lsposedAvailable()}"
+                    put("virtual_display_diagnostic", diag)
+                }
                 if (!verification.confirmed) {
                     put("note", "启动请求已提交，但尚未确认目标窗口；请先观察当前画布，不要直接重放启动或点击")
                 }
@@ -272,6 +277,11 @@ internal class AppLaunchTools(
             .put("canvas_reason", canvasReason)
             .put("display_id", finalDisplayId)
             .also { result ->
+                if (canvasReason == "virtual_create_failed" || canvasReason == "backend_unavailable") {
+                    val diag = VirtualDisplayController.lastDiagnosticSummary
+                        ?: "root=${RootAccess.state.value.status.name.lowercase()} lsposed=${lsposedAvailable()}"
+                    result.put("virtual_display_diagnostic", diag)
+                }
                 if (uri.scheme.equals("https", true)) {
                     result.put("display_uri", uriText)
                 }

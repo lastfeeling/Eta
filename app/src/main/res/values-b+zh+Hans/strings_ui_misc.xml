@@ -318,4 +318,8 @@
   <string name="chat_sources_open_failed">无法打开该链接</string>
   <string name="accessibility_auto_enabled_toast">已自动开启无障碍服务并启用后台掉线自动恢复</string>
   <string name="accessibility_keep_alive_unavailable_hint">自动恢复需授予 Root、通过 ADB/Shizuku 授予 WRITE_SECURE_SETTINGS 或启用 LSPosed system 作用域；免 Root 设备请在多任务界面锁定 Eta</string>
+  <string name="capability_vd_status_root_and_lsposed">当前状态：已就绪（Root + LSPosed 通道）</string>
+  <string name="capability_vd_status_root">当前状态：已就绪（Root 通道）</string>
+  <string name="capability_vd_status_lsposed">当前状态：已就绪（LSPosed 通道）</string>
+  <string name="capability_vd_status_unavailable">当前状态：未就绪（需授予 Root 或启用 LSPosed 系统框架）</string>
 </resources>
