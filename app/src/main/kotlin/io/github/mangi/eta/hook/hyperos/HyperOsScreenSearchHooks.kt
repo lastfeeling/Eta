@@ -45,26 +45,26 @@ internal object HyperOsScreenSearchHooks {
                 method,
                 "VoiceService.onStartCommand",
             ) { chain ->
-                if (!HyperOsSearchTrigger.isEnabled()) return@intercept chain.proceed()
+                if (!HyperOsSearchTrigger.isAnyEnabled()) return@intercept chain.proceed()
                 val intent = chain.getArg(0) as? Intent
-                val matches = try {
-                    HyperOsScreenSearchRequest.matches(intent)
+                val kind = try {
+                    HyperOsScreenSearchRequest.matchKind(intent)
                 } catch (exception: Exception) {
                     hooks.logger.warnThrottled("hyperos_screen_search_invalid_intent") {
                         "HyperOS: 无法读取识屏请求，保留原逻辑，type=${exception.safeLogType()}"
                     }
-                    false
-                }
-                if (!matches) return@intercept chain.proceed()
+                    null
+                } ?: return@intercept chain.proceed()
+                if (!HyperOsSearchTrigger.isEnabledForKind(kind)) return@intercept chain.proceed()
                 val service = chain.getThisObject() as Service
-                if (!HyperOsSearchTrigger.trigger(service, hooks.logger)) {
+                if (!HyperOsSearchTrigger.triggerForKind(kind, service, hooks.logger)) {
                     hooks.logger.warnThrottled("hyperos_screen_search_dispatch_failed") {
-                        "HyperOS: 导航识屏搜索请求未发出，回退小爱识屏"
+                        "HyperOS: 识屏搜索请求未发出 ($kind)，回退小爱识屏"
                     }
                     return@intercept chain.proceed()
                 }
                 finishHandledStart(service, chain.getArg(2) as Int, hooks.logger)
-                hooks.logger.debug { "HyperOS: 导航识屏请求已交给 contextual_search" }
+                hooks.logger.debug { "HyperOS: 识屏请求已交给 contextual_search ($kind)" }
                 Service.START_NOT_STICKY
             }
         }

@@ -42,9 +42,21 @@ internal object HyperOsPowerHooks {
                     continue
                 }
                 intercept(id, method, "ShortCutActionsUtils.triggerFunction/${signature.size}") { chain ->
-                    // 同时匹配功能与来源，不能把关机菜单、SOS 或其他快捷动作改成助理。
+                    // 同时匹配功能与来源，不能把关机菜单、SOS 或其他快捷动作改成助理或识屏。
                     val function = chain.getArg(0) as? String
                     val source = chain.getArg(1) as? String
+                    if (HyperOsPowerPolicy.isTwoFingerScreenSearchShortcut(function, source)) {
+                        val context = contextField.get(chain.getThisObject()) as? Context
+                        if (context != null && HyperOsTwoFingerSearchCoordinator.dispatchFromShortcut(
+                                context = context,
+                                logger = hooks.logger,
+                                source = source.orEmpty(),
+                            )
+                        ) {
+                            return@intercept true
+                        }
+                        return@intercept chain.proceed()
+                    }
                     if (!HyperOsPowerPolicy.isAssistantShortcut(function, source)) {
                         return@intercept chain.proceed()
                     }

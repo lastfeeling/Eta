@@ -1,6 +1,7 @@
 package io.github.mangi.eta.hook.system
 
 import io.github.mangi.eta.hook.hyperos.HyperOsPowerHooks
+import io.github.mangi.eta.hook.hyperos.HyperOsTwoFingerGestureHooks
 import io.github.mangi.eta.hook.support.HookInstallation
 import io.github.mangi.eta.core.ModuleLogger
 
@@ -20,6 +21,7 @@ internal object SystemServerHooks {
             AssistantManager.install(module, logger, classLoader),
             PowerHooks.install(module, logger, classLoader),
             HyperOsPowerHooks.install(module, logger, classLoader),
+            HyperOsTwoFingerGestureHooks.install(module, logger, classLoader),
             VirtualDisplaySystemHooks.install(module, logger, classLoader)
         )
     )

@@ -52,6 +52,22 @@ data class Model(
     val supportsVision: Boolean
         get() = attachment == true || inputModalities.any { it.equals(IMAGE_MODALITY, ignoreCase = true) }
 
+    val supportsTextInput: Boolean
+        get() = inputModalities.isEmpty() || inputModalities.any { it.equals(TEXT_MODALITY, ignoreCase = true) }
+
+    val supportsTextOutput: Boolean
+        get() = outputModalities.any { it.equals(TEXT_MODALITY, ignoreCase = true) }
+
+    val supportsImageOutput: Boolean
+        get() = outputModalities.any { it.equals(IMAGE_MODALITY, ignoreCase = true) }
+
+    val modelKind: ModelKind
+        get() = when {
+            outputModalities.any { it.equals(EMBEDDING_MODALITY, ignoreCase = true) } -> ModelKind.EMBEDDING
+            supportsImageOutput && !supportsTextOutput -> ModelKind.IMAGE
+            else -> ModelKind.CHAT
+        }
+
     /**
      * 仅在权威元数据明确声明不支持视觉输入时返回 `true`（远端显式标记 `attachment = false`，
      * 或官方/社区目录未声明图片模态）；手动添加或未返回模态元数据的 `/models` 模型默认放行图片。
@@ -77,6 +93,7 @@ data class Model(
     companion object {
         const val TEXT_MODALITY = "text"
         const val IMAGE_MODALITY = "image"
+        const val EMBEDDING_MODALITY = "embedding"
         val KNOWN_REASONING_FIELDS: Set<String> = setOf(
             "reasoning_content",
             "reasoning",
@@ -84,6 +101,12 @@ data class Model(
             "reasoning_details",
         )
     }
+}
+
+enum class ModelKind {
+    CHAT,
+    IMAGE,
+    EMBEDDING,
 }
 
 @Serializable

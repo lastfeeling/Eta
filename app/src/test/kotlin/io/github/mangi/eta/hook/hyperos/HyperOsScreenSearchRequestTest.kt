@@ -2,7 +2,9 @@ package io.github.mangi.eta.hook.hyperos
 
 import android.app.Application
 import android.content.Intent
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,9 +16,39 @@ import org.robolectric.annotation.Config
 class HyperOsScreenSearchRequestTest {
     @Test
     fun `导航识屏接受横条及两种兼容来源`() {
-        for (source in listOf("long_press_fullscreen_gesture_line", "long_press_home_key", "two_gesture_long_press")) {
+        for (source in listOf("long_press_fullscreen_gesture_line", "long_press_home_key")) {
             assertTrue(HyperOsScreenSearchRequest.matches(request(source)))
+            assertEquals(HyperOsScreenSearchKind.GESTURE_BAR, HyperOsScreenSearchRequest.matchKind(request(source)))
         }
+        assertTrue(HyperOsScreenSearchRequest.matches(request("two_gesture_long_press")))
+        assertEquals(
+            HyperOsScreenSearchKind.TWO_FINGER,
+            HyperOsScreenSearchRequest.matchKind(request("two_gesture_long_press")),
+        )
+    }
+
+    @Test
+    fun `双指长按识屏不强依赖NavLongPress且接受识屏动作名`() {
+        val noTriggerType = Intent(Intent.ACTION_ASSIST)
+            .putExtra("voice_assist_function_key", "launch_xiaoai_screen_identification")
+            .putExtra("voice_assist_start_from_key", "two_gesture_long_press")
+        val customTriggerType = Intent(Intent.ACTION_ASSIST)
+            .putExtra("voice_assist_function_key", "start_screen_recognition")
+            .putExtra("triggerType", "TwoFingerLongPress")
+            .putExtra("voice_assist_start_from_key", "two_finger_long_press")
+        val powerTriggerType = Intent(Intent.ACTION_ASSIST)
+            .putExtra("voice_assist_function_key", "start_screen_recognition")
+            .putExtra("triggerType", "PowerLongPress")
+            .putExtra("voice_assist_start_from_key", "two_gesture_long_press")
+        val invalidTriggerType = Intent(Intent.ACTION_ASSIST)
+            .putExtra("voice_assist_function_key", "start_screen_recognition")
+            .putExtra("triggerType", 1)
+            .putExtra("voice_assist_start_from_key", "two_gesture_long_press")
+
+        assertEquals(HyperOsScreenSearchKind.TWO_FINGER, HyperOsScreenSearchRequest.matchKind(noTriggerType))
+        assertEquals(HyperOsScreenSearchKind.TWO_FINGER, HyperOsScreenSearchRequest.matchKind(customTriggerType))
+        assertNull(HyperOsScreenSearchRequest.matchKind(powerTriggerType))
+        assertNull(HyperOsScreenSearchRequest.matchKind(invalidTriggerType))
     }
 
     @Test

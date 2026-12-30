@@ -5,7 +5,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -34,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +49,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -65,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.app.LocalGlassPageBackdrop
+import io.github.mangi.eta.ui.components.chat.rememberInputBarPopupLayout
 import io.github.mangi.eta.ui.model.AgentModelOptionUi
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.filterGroups
@@ -80,30 +83,26 @@ import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupSizing
-import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
-import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Router
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
-import top.yukonga.miuix.kmp.material.GlassDefaults
-import top.yukonga.miuix.kmp.material.GlassShadows
-import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 聊天首页顶栏的复合标题与模型切换入口：
- * - 新对话：居中呈现轻盈的模型胶囊 `[ ✦ 模型名 ▾ ]`
- * - 对话进行中：上行会话标题，下行紧凑模型副标题，整块可点切换模型
- * - 角色对话：左侧头像直达角色详情，右侧双行展示会话标题（无标题时回落角色名）与当前模型
+ * 聊天首页顶栏居中标题：模型切换入口已迁移至底部输入栏，顶栏仅呈现干净的会话标题或角色入口。
+ * - 新对话：留白，避免顶栏中央多余元素
+ * - 对话进行中：居中展示会话标题
+ * - 角色对话：头像 + 标题横向排布，整块可点直达角色详情
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun AgentTopBarChatHeader(
     conversationTitle: String?,
@@ -115,14 +114,103 @@ internal fun AgentTopBarChatHeader(
     modifier: Modifier = Modifier,
     backdrop: Backdrop? = LocalGlassPageBackdrop.current,
 ) {
+    when {
+        character != null -> {
+            val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+            val avatarBorderColor = if (isDark) {
+                Color.White.copy(alpha = 0.14f)
+            } else {
+                Color.Black.copy(alpha = 0.08f)
+            }
+            val interactionSource = remember { MutableInteractionSource() }
+            val headerTitle = conversationTitle?.takeIf(String::isNotBlank) ?: character.characterName
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = modifier
+                    .clip(CircleShape)
+                    .glassPress(interactionSource, enabled = true)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onOpenCharacter,
+                    )
+                    .semantics { contentDescription = character.characterName }
+                    .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            ) {
+                CharacterAvatar(
+                    name = character.characterName,
+                    avatarPath = character.avatarPath,
+                    size = 28.dp,
+                    shape = CircleShape,
+                    borderWidth = 0.5.dp,
+                    borderColor = avatarBorderColor,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = headerTitle,
+                    style = MiuixTheme.textStyles.body1.copy(
+                        fontSize = 16.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        !conversationTitle.isNullOrBlank() -> {
+            Box(
+                modifier = modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = conversationTitle,
+                    style = MiuixTheme.textStyles.body1.copy(
+                        fontSize = 16.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        else -> {
+            Spacer(modifier = modifier)
+        }
+    }
+}
+
+/**
+ * 底部输入栏模型选择胶囊：以柔和中性圆角胶囊承载品牌图标与当前模型名，
+ * 模型数较少时向上展开玻璃弹窗，较多时打开带搜索与服务商筛选的玻璃底抽屉。
+ */
+@Composable
+internal fun ComposerModelPickerPill(
+    state: AgentModelPickerUiState,
+    enabled: Boolean,
+    glassBackdrop: Backdrop?,
+    inputContainerTopPx: Float,
+    onModelSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var showPopup by remember { mutableStateOf(false) }
     var showSheet by remember { mutableStateOf(false) }
     var sheetSession by remember { mutableIntStateOf(0) }
+    var pillTopPx by remember { mutableFloatStateOf(0f) }
+    var pillBottomPx by remember { mutableFloatStateOf(0f) }
+    var measuredPopupHeightPx by remember { mutableFloatStateOf(0f) }
+
     val selected = state.selectedModel
-    val enabled = !isStreaming && state.providerGroups.isNotEmpty()
-    val canTriggerPicker = enabled && !state.isChanging
-    LaunchedEffect(enabled) {
-        if (!enabled) {
+    val interactive = enabled && state.providerGroups.isNotEmpty()
+    val canTriggerPicker = interactive && !state.isChanging
+    LaunchedEffect(interactive) {
+        if (!interactive) {
             showPopup = false
             showSheet = false
         }
@@ -132,11 +220,15 @@ internal fun AgentTopBarChatHeader(
     val switchModelDescription = stringResource(R.string.model_switch_current, currentModel)
     val popupAnchor = rememberGlassPopupAnchor()
     val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
-    val ink = MiuixTheme.colorScheme.onSurface.copy(alpha = 1f)
-    val subtitleColor = ink.copy(alpha = if (isDark) 0.56f else 0.52f)
-    val chevronColor = ink.copy(alpha = if (isDark) 0.46f else 0.42f)
+    val pillBackground = MiuixTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.12f else 0.075f)
     val interactionSource = remember { MutableInteractionSource() }
-    val resolvedBackdrop = backdrop ?: LocalGlassPageBackdrop.current
+    val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
+    val popupLayout = rememberInputBarPopupLayout(
+        inputContainerTopPx = inputContainerTopPx,
+        anchorTopPx = pillTopPx,
+        anchorBottomPx = pillBottomPx,
+        measuredHeightPx = measuredPopupHeightPx,
+    )
 
     val triggerModelPicker: () -> Unit = {
         if (canTriggerPicker) {
@@ -150,154 +242,36 @@ internal fun AgentTopBarChatHeader(
     }
 
     Box(modifier = modifier) {
-        when {
-            character != null -> {
-                val avatarInteractionSource = remember { MutableInteractionSource() }
-                val avatarBorderColor = if (isDark) {
-                    Color.White.copy(alpha = 0.14f)
-                } else {
-                    Color.Black.copy(alpha = 0.08f)
+        Box(
+            modifier = Modifier
+                .glassPopupAnchor(
+                    anchor = popupAnchor,
+                    cornerRadius = 18.dp,
+                )
+                .onGloballyPositioned { coords ->
+                    val bounds = coords.boundsInWindow()
+                    pillTopPx = bounds.top
+                    pillBottomPx = bounds.bottom
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .glassPress(avatarInteractionSource, enabled = true)
-                            .clickable(
-                                interactionSource = avatarInteractionSource,
-                                indication = null,
-                                role = Role.Button,
-                                onClick = onOpenCharacter,
-                            )
-                            .semantics { contentDescription = character.characterName }
-                            .padding(2.dp),
-                    ) {
-                        CharacterAvatar(
-                            name = character.characterName,
-                            avatarPath = character.avatarPath,
-                            size = 28.dp,
-                            shape = CircleShape,
-                            borderWidth = 0.5.dp,
-                            borderColor = avatarBorderColor,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Column(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .glassPopupAnchor(
-                                anchor = popupAnchor,
-                                cornerRadius = 10.dp,
-                            )
-                            .clip(RoundedCornerShape(10.dp))
-                            .glassPress(interactionSource, enabled = enabled)
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = null,
-                                enabled = enabled,
-                                role = Role.Button,
-                                onClick = triggerModelPicker,
-                            )
-                            .semantics { contentDescription = switchModelDescription }
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                    ) {
-                        val headerTitle = conversationTitle?.takeIf(String::isNotBlank) ?: character.characterName
-                        Text(
-                            text = headerTitle,
-                            style = MiuixTheme.textStyles.body1.copy(
-                                fontSize = 15.5.sp,
-                                lineHeight = 19.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = MiuixTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        ModelSubtitleRow(
-                            selected = selected,
-                            modelName = currentModel,
-                            textColor = subtitleColor,
-                            chevronColor = chevronColor,
-                            showChevron = enabled,
-                        )
-                    }
-                }
-            }
-
-            !conversationTitle.isNullOrBlank() -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .glassPopupAnchor(
-                            anchor = popupAnchor,
-                            cornerRadius = 12.dp,
-                        )
-                        .clip(RoundedCornerShape(12.dp))
-                        .glassPress(interactionSource, enabled = enabled)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            enabled = enabled,
-                            role = Role.Button,
-                            onClick = triggerModelPicker,
-                        )
-                        .semantics { contentDescription = switchModelDescription }
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = conversationTitle,
-                        style = MiuixTheme.textStyles.body1.copy(
-                            fontSize = 15.5.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = MiuixTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    ModelSubtitleRow(
-                        selected = selected,
-                        modelName = currentModel,
-                        textColor = subtitleColor,
-                        chevronColor = chevronColor,
-                        showChevron = enabled,
-                    )
-                }
-            }
-
-            else -> {
-                // 新会话胶囊是自定义可变宽 glassPanel（未经过内部 GlassButtonSurface 注册 anchor.surface），
-                // 必须保持 floating = false 并把完整胶囊放进 anchorContent，让菜单材质与胶囊材质互补交叉淡变，
-                // 避免收起动画末帧从菜单厚玻璃硬切回胶囊薄玻璃产生原地闪烁。
-                Box(
-                    modifier = Modifier
-                        .glassPopupAnchor(
-                            anchor = popupAnchor,
-                            cornerRadius = 20.dp,
-                            floating = false,
-                        )
-                        .glassPress(interactionSource, enabled = enabled)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            enabled = enabled,
-                            role = Role.Button,
-                            onClick = triggerModelPicker,
-                        )
-                        .semantics { contentDescription = switchModelDescription },
-                ) {
-                    NewConversationModelPill(
-                        backdrop = resolvedBackdrop,
-                        selected = selected,
-                        modelName = currentModel,
-                        chevronColor = chevronColor,
-                        showChevron = enabled,
-                    )
-                }
-            }
+                .clip(CircleShape)
+                .glassPress(interactionSource, enabled = interactive)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = interactive,
+                    role = Role.Button,
+                    onClick = triggerModelPicker,
+                )
+                .semantics { contentDescription = switchModelDescription },
+        ) {
+            ComposerModelPillContent(
+                selected = selected,
+                modelName = currentModel,
+                backgroundColor = pillBackground,
+                modifier = Modifier.glassPopupAnchorContent(popupAnchor),
+            )
         }
 
-        val overlayBackdrop = currentGlassOverlayBackdrop() ?: resolvedBackdrop
         val select = rememberConfirmedSelection { modelId ->
             showPopup = false
             if (modelId != null) onModelSelected(modelId)
@@ -311,72 +285,19 @@ internal fun AgentTopBarChatHeader(
                 onDismissRequest = { showPopup = false },
                 anchor = popupAnchor,
                 backdrop = overlayBackdrop,
+                gap = popupLayout.gap,
                 sizing = GlassPopupSizing(
                     minWidth = ModelPopupWidth,
                     maxWidth = 300.dp,
-                    maxHeight = 380.dp,
+                    maxHeight = popupLayout.maxHeight.coerceAtMost(380.dp),
                 ),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                onMeasured = { measuredPopupHeightPx = it.height },
                 anchorContent = {
-                    when {
-                        character != null -> {
-                            val headerTitle = conversationTitle?.takeIf(String::isNotBlank) ?: character.characterName
-                            Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)) {
-                                Text(
-                                    text = headerTitle,
-                                    style = MiuixTheme.textStyles.body1.copy(
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 19.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                ModelSubtitleRow(
-                                    selected = selected,
-                                    modelName = currentModel,
-                                    textColor = subtitleColor,
-                                    chevronColor = chevronColor,
-                                    showChevron = enabled,
-                                )
-                            }
-                        }
-                        !conversationTitle.isNullOrBlank() -> {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                            ) {
-                                Text(
-                                    text = conversationTitle,
-                                    style = MiuixTheme.textStyles.body1.copy(
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 19.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = MiuixTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                ModelSubtitleRow(
-                                    selected = selected,
-                                    modelName = currentModel,
-                                    textColor = subtitleColor,
-                                    chevronColor = chevronColor,
-                                    showChevron = enabled,
-                                )
-                            }
-                        }
-                        else -> {
-                            NewConversationModelPill(
-                                backdrop = resolvedBackdrop,
-                                selected = selected,
-                                modelName = currentModel,
-                                chevronColor = chevronColor,
-                                showChevron = enabled,
-                            )
-                        }
-                    }
+                    ComposerModelPillContent(
+                        selected = selected,
+                        modelName = currentModel,
+                        backgroundColor = pillBackground,
+                    )
                 },
             ) {
                 state.providerGroups.forEachIndexed { groupIndex, group ->
@@ -419,6 +340,45 @@ internal fun AgentTopBarChatHeader(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ComposerModelPillContent(
+    selected: AgentModelOptionUi?,
+    modelName: String,
+    backgroundColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .height(36.dp)
+            .clip(CircleShape)
+            .background(backgroundColor, CircleShape)
+            .padding(start = 10.dp, end = 14.dp),
+    ) {
+        ModelBrandMark(
+            modelId = selected?.modelId,
+            displayName = selected?.displayName ?: modelName,
+            sourceType = selected?.providerSourceType,
+            size = 18.dp,
+        )
+        Spacer(modifier = Modifier.width(7.dp))
+        Text(
+            text = modelName,
+            style = MiuixTheme.textStyles.body2.copy(
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = MiuixTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .widthIn(max = 164.dp),
+        )
     }
 }
 
@@ -498,107 +458,6 @@ private fun GlassModelPopupItem(
                 .size(GlassPopupDefaults.ItemTickSize),
             tint = if (selected) selectedColor else Color.Transparent,
         )
-    }
-}
-
-@Composable
-private fun NewConversationModelPill(
-    backdrop: Backdrop?,
-    selected: AgentModelOptionUi?,
-    modelName: String,
-    chevronColor: Color,
-    showChevron: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val pillShape = remember { GlassShape(20.dp) }
-    Row(
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .heightIn(min = 40.dp)
-            .glassPanel(
-                backdrop = backdrop,
-                shape = pillShape,
-                style = GlassDefaults.Style,
-                material = GlassTopAppBarDefaults.buttonMaterial(),
-                stroke = GlassTopAppBarDefaults.buttonStroke(),
-                shadow = GlassShadows.Float,
-                shading = false,
-                fallback = Modifier
-                    .clip(CircleShape)
-                    .background(GlassTopAppBarDefaults.buttonFill()),
-            )
-            .padding(start = 13.dp, end = if (showChevron) 10.dp else 14.dp, top = 8.dp, bottom = 8.dp),
-    ) {
-        ModelBrandMark(
-            modelId = selected?.modelId,
-            displayName = selected?.displayName ?: modelName,
-            sourceType = selected?.providerSourceType,
-            size = 15.dp,
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = modelName,
-            style = MiuixTheme.textStyles.body2.copy(
-                fontSize = 14.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = MiuixTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 180.dp),
-        )
-        if (showChevron) {
-            Spacer(modifier = Modifier.width(2.dp))
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = chevronColor,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ModelSubtitleRow(
-    selected: AgentModelOptionUi?,
-    modelName: String,
-    textColor: Color,
-    chevronColor: Color,
-    showChevron: Boolean,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(top = 1.dp),
-    ) {
-        ModelBrandMark(
-            modelId = selected?.modelId,
-            displayName = selected?.displayName ?: modelName,
-            sourceType = selected?.providerSourceType,
-            size = 11.dp,
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = modelName,
-            style = MiuixTheme.textStyles.footnote2.copy(
-                fontSize = 11.5.sp,
-                lineHeight = 14.sp,
-            ),
-            color = textColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 168.dp),
-        )
-        if (showChevron) {
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
-                contentDescription = null,
-                modifier = Modifier.size(13.dp),
-                tint = chevronColor,
-            )
-        }
     }
 }
 

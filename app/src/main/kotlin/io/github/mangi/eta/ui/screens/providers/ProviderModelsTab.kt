@@ -8,10 +8,10 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -28,7 +28,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,28 +40,39 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -72,9 +85,11 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.provider.effectiveProtocol
 import io.github.mangi.eta.data.provider.supportsModelProtocolOverride
 import io.github.mangi.eta.data.repository.ModelRepository
-import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
+import io.github.mangi.eta.data.repository.catalog.RemoteModelFetcher
+import io.github.mangi.eta.data.repository.catalog.normalizedModelId
 import io.github.mangi.eta.ui.components.DialogActions
+import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.captureGlassBackdrop
@@ -85,14 +100,15 @@ import io.github.mangi.eta.ui.model.formatCompactTokenCount
 import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -100,14 +116,17 @@ import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbarDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Processor
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SearchBoxClear
 import top.yukonga.miuix.kmp.icon.symbol.Tune
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 
 /**
  * 常见上下文窗口档位。取十进制整数：标称 262,144、1,048,576 的模型按 256K、1M 填写只会略早压缩，
@@ -134,9 +153,9 @@ internal fun filterProviderModels(models: List<Model>, query: String): List<Mode
         .filter { model -> search.matches(model.displayName, model.modelId) }
 }
 
-// 顶部固定占位项：actions (0)、model_search (1)、models_title (2)，首个模型项索引恒为 3。
-private const val MODELS_FIRST_ITEM_INDEX = 3
-private val ModelCardShape = RoundedCornerShape(16.dp)
+// 顶部固定占位项：model_search (0)、models_title (1)，首个模型项索引恒为 2。
+private const val MODELS_FIRST_ITEM_INDEX = 2
+private val ModelCardShape = RoundedCornerShape(20.dp)
 
 private fun modelRowKey(model: Model): String = "model:${model.id}"
 
@@ -151,18 +170,31 @@ internal fun ProviderModelsTab(
     onNavigate: (AppRoute) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val fetchScope = rememberCoroutineScope()
     val selectedModelId by RuntimeConfigRepository.selectedModelIdFlow().collectAsStateWithLifecycle(initialValue = null)
-    var isFetching by remember { mutableStateOf(false) }
-    var isMutatingModel by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
+
+    var isFetching by remember(provider.id) { mutableStateOf(false) }
+    var activeFetchJob by remember(provider.id) { mutableStateOf<Job?>(null) }
+    var isMutatingModel by remember(provider.id) { mutableStateOf(false) }
+    var message by remember(provider.id) { mutableStateOf<String?>(null) }
+    var retainedMessage by remember(provider.id) { mutableStateOf<String?>(null) }
+    if (message != null) retainedMessage = message
+    var importRefreshError by remember(provider.id) { mutableStateOf<String?>(null) }
     var selectionMode by remember(provider.id) { mutableStateOf(false) }
     // 退出多选时不清空已选集合：编辑栏和删除按钮还在退场动画里，清空会让数量闪成 0。
     // 下次进入多选时会重置为空集合，旧选择不会带进新一轮。
     var selectedModelIds by remember(provider.id) { mutableStateOf(setOf<String>()) }
-    var showBatchDeleteDialog by remember { mutableStateOf(false) }
+    var showBatchDeleteDialog by remember(provider.id) { mutableStateOf(false) }
+    var modelToDelete by remember(provider.id) { mutableStateOf<Model?>(null) }
+    var retainedModelToDelete by remember(provider.id) { mutableStateOf<Model?>(null) }
+    if (modelToDelete != null) retainedModelToDelete = modelToDelete
     var modelSearchQuery by remember(provider.id) { mutableStateOf("") }
     var pendingImport by remember(provider.id) { mutableStateOf<RemoteModelImport?>(null) }
+
     val normalizedModelSearchQuery = modelSearchQuery.trim()
     val sortedModels = remember(provider.models) { provider.models.sortedBy { it.sortOrder } }
     var orderedModels by remember(provider.id) { mutableStateOf(sortedModels) }
@@ -213,6 +245,11 @@ internal fun ProviderModelsTab(
             orderedModels = sortedModels
         }
     }
+    LaunchedEffect(provider.models.isEmpty()) {
+        if (provider.models.isEmpty() && selectionMode) {
+            selectionMode = false
+        }
+    }
     val displayedModels = remember(orderedModels, modelSearchQuery) {
         if (modelSearchQuery.isBlank()) {
             orderedModels
@@ -242,15 +279,22 @@ internal fun ProviderModelsTab(
     )
 
     val onPullRemoteModels: () -> Unit = {
-        fetchScope.launch {
+        activeFetchJob?.cancel()
+        activeFetchJob = fetchScope.launch {
             isFetching = true
             message = null
+            importRefreshError = null
             try {
                 val catalog = RemoteModelFetcher.fetchCatalog(provider).getOrElse { throwable ->
-                    message = context.getString(
+                    val errorText = context.getString(
                         R.string.provider_error,
                         throwable.message ?: throwable.javaClass.simpleName,
                     )
+                    if (pendingImport != null) {
+                        importRefreshError = errorText
+                    } else {
+                        message = errorText
+                    }
                     return@launch
                 }
                 if (ProviderAuthModes.isOAuth(provider.authMode)) {
@@ -263,27 +307,40 @@ internal fun ProviderModelsTab(
                     )
                     return@launch
                 }
-                val candidates = ModelRepository.newRemoteModels(provider.id, catalog.models)
-                if (candidates.isNotEmpty()) {
-                    pendingImport = RemoteModelImport(catalog, candidates)
+                val allRemoteModels = catalog.models
+                    .filter { it.modelId.isNotBlank() }
+                    .distinctBy { it.modelId.normalizedModelId() }
+                if (allRemoteModels.isEmpty()) {
+                    val emptyError = context.getString(
+                        R.string.page_the_remote_end_did_not_return_a_usable_conversation__781487,
+                    )
+                    if (pendingImport != null) {
+                        importRefreshError = emptyError
+                    } else {
+                        message = emptyError
+                    }
                     return@launch
                 }
-                val sync = ModelRepository.syncRemoteCatalog(catalog, emptySet())
-                if (sync.applied) {
-                    RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
-                }
-                message = if (sync.applied) {
-                    context.getString(R.string.provider_models_up_to_date)
-                } else {
-                    context.getString(R.string.page_the_remote_end_did_not_return_a_usable_conversation__781487)
-                }
+                val existingModelIds = ModelRepository.modelsByProvider(provider.id)
+                    .mapTo(mutableSetOf()) { it.modelId.normalizedModelId() }
+                pendingImport = RemoteModelImport(
+                    catalog = catalog,
+                    candidates = allRemoteModels,
+                    existingModelIds = existingModelIds,
+                    sourceType = provider.sourceType,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (throwable: Throwable) {
-                message = context.getString(
+                val errorText = context.getString(
                     R.string.provider_error,
                     throwable.message ?: context.getString(R.string.provider_sync_failed),
                 )
+                if (pendingImport != null) {
+                    importRefreshError = errorText
+                } else {
+                    message = errorText
+                }
             } finally {
                 isFetching = false
             }
@@ -300,10 +357,17 @@ internal fun ProviderModelsTab(
         { scrollState?.overscrollOffset = it }
     }
 
+    val searchPainter = rememberSymbolPainter(MiuixIcons.Symbol.Search)
+    val clearPainter = rememberSymbolPainter(MiuixIcons.Symbol.SearchBoxClear)
+    val editPainter = rememberSymbolPainter(MiuixIcons.Symbol.Tune)
+    val deletePainter = rememberSymbolPainter(MiuixIcons.Symbol.Delete)
+    val clearDescription = stringResource(R.string.page_clear_84fcd7)
+    val failPrefix = stringResource(R.string.page_fail_3e3c80)
+
     val providerProtocol = provider.effectiveProtocol()
     val allowProtocolOverride = provider.supportsModelProtocolOverride()
     val modelListTitle = if (normalizedModelSearchQuery.isBlank()) {
-        stringResource(R.string.provider_model_list_count, provider.models.size)
+        pluralStringResource(R.plurals.provider_models_count, provider.models.size, provider.models.size)
     } else {
         stringResource(
             R.string.provider_model_list_matches,
@@ -312,12 +376,16 @@ internal fun ProviderModelsTab(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .captureGlassBackdrop(if (selectionMode) tabBackdrop else null)
+                .captureGlassBackdrop(if (!imeVisible) tabBackdrop else null)
                 .scrollEndHaptic()
                 .overScrollVertical(onOffsetChanged = onOverscrollChanged)
                 .then(if (nestedScrollConnection != null) Modifier.nestedScroll(nestedScrollConnection) else Modifier),
@@ -325,161 +393,172 @@ internal fun ProviderModelsTab(
                 start = contentSidePadding,
                 top = contentTopPadding,
                 end = contentSidePadding,
+                bottom = 116.dp,
             ),
             overscrollEffect = null,
         ) {
-            item(key = "actions", contentType = "section") {
-                AnimatedVisibility(
-                    visible = !selectionMode,
-                    enter = expandVertically(selectionMotion(), expandFrom = Alignment.Top) +
-                        fadeIn(selectionFade(delayMillis = SelectionMotionMillis / 3)),
-                    exit = shrinkVertically(selectionMotion(), shrinkTowards = Alignment.Top) +
-                        fadeOut(selectionFade()),
-                ) {
-                    ProviderSection(title = stringResource(R.string.ui_model_management_183414)) {
-                        val pullTitle = stringResource(
-                            if (isFetching) R.string.page_retrieving_a880c9 else R.string.page_automatically_pull_from_remote_f883d0,
+            item(key = "model_search", contentType = "search") {
+                InputField(
+                    query = modelSearchQuery,
+                    onQueryChange = { modelSearchQuery = it },
+                    onSearch = {
+                        keyboard?.hide()
+                        focusManager.clearFocus()
+                    },
+                    expanded = false,
+                    onExpandedChange = {},
+                    label = stringResource(R.string.ui_search_model_df5586),
+                    leadingIcon = {
+                        Icon(
+                            painter = searchPainter,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .padding(start = 16.dp, end = 8.dp)
+                                .size(20.dp),
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
-                        val pullSummary = stringResource(R.string.provider_models_endpoint_summary, provider.baseUrl)
-                        val customTitle = stringResource(R.string.ui_add_custom_model_a5ddc0)
-                        val customSummary = stringResource(R.string.ui_manually_fill_in_the_display_name_and_model_id_077a7b)
-                        ArrowPreference(
-                            title = pullTitle,
-                            summary = pullSummary,
-                            enabled = !isFetching,
-                            onClick = onPullRemoteModels,
+                    },
+                    trailingIcon = {
+                        AnimatedVisibility(
+                            visible = modelSearchQuery.isNotEmpty(),
+                            enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                            exit = fadeOut() + scaleOut(targetScale = 0.8f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .semantics { contentDescription = clearDescription }
+                                    .clickable(role = Role.Button) { modelSearchQuery = "" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = clearPainter,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 6.dp, bottom = 6.dp),
+                )
+            }
+
+            item(key = "models_title", contentType = "section_title") {
+                if (selectionMode) {
+                    val visibleIds = displayedModels.mapTo(mutableSetOf()) { it.id }
+                    val allVisibleSelected = visibleIds.isNotEmpty() && selectedModelIds.containsAll(visibleIds)
+                    val selectedTitle = pluralStringResource(
+                        R.plurals.provider_models_selected,
+                        selectedModelIds.size,
+                        selectedModelIds.size,
+                    )
+                    val actionLabel = stringResource(
+                        if (allVisibleSelected) R.string.page_select_none_ba20eb else R.string.page_select_all_3e44b2,
+                    )
+                    val onToggleSelectAll: () -> Unit = {
+                        selectedModelIds = if (allVisibleSelected) {
+                            selectedModelIds - visibleIds
+                        } else {
+                            selectedModelIds + visibleIds
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = selectedTitle,
+                            style = MiuixTheme.textStyles.footnote1,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                        ArrowPreference(
-                            title = customTitle,
-                            summary = customSummary,
-                            enabled = !isFetching,
-                            onClick = onOpenAddCustomModel,
+                        SelectionHeaderAction(
+                            text = actionLabel,
+                            color = MiuixTheme.colorScheme.primary,
+                            enabled = !isFetching && visibleIds.isNotEmpty(),
+                            onClick = onToggleSelectAll,
                         )
-                        val failPrefix = stringResource(R.string.page_fail_3e3c80)
-                        message?.let {
-                            Text(
-                                text = it,
-                                style = MiuixTheme.textStyles.footnote2,
-                                color = if (it.startsWith(failPrefix)) StatusError else StatusSuccess,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = modelListTitle,
+                            style = MiuixTheme.textStyles.footnote1,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (provider.models.isNotEmpty()) {
+                            SelectionHeaderAction(
+                                text = stringResource(R.string.provider_i18n_models_batch_manage),
+                                color = MiuixTheme.colorScheme.primary,
+                                enabled = !isFetching && !isMutatingModel && !reorderState.isDragging,
+                                onClick = {
+                                    selectedModelIds = emptySet()
+                                    selectionMode = true
+                                },
                             )
                         }
                     }
                 }
             }
 
-            item(key = "model_search", contentType = "search") {
-                InputField(
-                    query = modelSearchQuery,
-                    onQueryChange = { modelSearchQuery = it },
-                    onSearch = {},
-                    expanded = false,
-                    onExpandedChange = {},
-                    label = stringResource(R.string.ui_search_model_df5586),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(top = 4.dp, bottom = 8.dp),
-                )
-            }
-
             if (provider.models.isEmpty() || displayedModels.isEmpty()) {
                 item(key = "models_empty", contentType = "empty") {
-                    ProviderSection(
-                        title = modelListTitle,
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .clip(ModelCardShape)
+                            .background(MiuixTheme.colorScheme.surfaceContainer),
                     ) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (provider.models.isEmpty()) {
-                                        R.string.page_there_is_no_model_yet_please_pull_it_from_the_remote_ced865
-                                    } else {
-                                        R.string.page_no_matching_model_found_ae7e96
-                                    },
+                        if (provider.models.isEmpty()) {
+                            ListEmptyState(
+                                title = stringResource(
+                                    R.string.page_there_is_no_model_yet_please_pull_it_from_the_remote_ced865,
                                 ),
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                summary = if (ProviderAuthModes.isOAuth(provider.authMode)) {
+                                    null
+                                } else {
+                                    provider.baseUrl.takeIf(String::isNotBlank)?.let {
+                                        stringResource(R.string.provider_models_endpoint_summary, it)
+                                    }
+                                },
+                                icon = MiuixIcons.Symbol.Processor,
+                            )
+                        } else {
+                            ListEmptyState(
+                                title = stringResource(R.string.page_no_matching_model_found_ae7e96),
+                                icon = MiuixIcons.Symbol.Search,
+                                action = {
+                                    TextButton(
+                                        text = stringResource(R.string.page_clear_84fcd7),
+                                        onClick = { modelSearchQuery = "" },
+                                    )
+                                },
                             )
                         }
                     }
                 }
             } else {
-                item(key = "models_title", contentType = "section_title") {
-                    if (selectionMode) {
-                        val visibleIds = displayedModels.mapTo(mutableSetOf()) { it.id }
-                        val allVisibleSelected = visibleIds.isNotEmpty() && selectedModelIds.containsAll(visibleIds)
-                        val selectedTitle = pluralStringResource(
-                            R.plurals.provider_models_selected,
-                            selectedModelIds.size,
-                            selectedModelIds.size,
-                        )
-                        val actionLabel = stringResource(
-                            if (allVisibleSelected) R.string.page_select_none_ba20eb else R.string.page_select_all_3e44b2,
-                        )
-                        val onToggleSelectAll: () -> Unit = {
-                            selectedModelIds = if (allVisibleSelected) {
-                                selectedModelIds - visibleIds
-                            } else {
-                                selectedModelIds + visibleIds
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(end = 20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SmallTitle(
-                                text = selectedTitle,
-                                modifier = Modifier.weight(1f),
-                            )
-                            SelectionHeaderAction(
-                                text = actionLabel,
-                                color = MiuixTheme.colorScheme.primary,
-                                enabled = !isFetching && visibleIds.isNotEmpty(),
-                                onClick = onToggleSelectAll,
-                            )
-                        }
-                    } else {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(end = 20.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                SmallTitle(
-                                    text = modelListTitle,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (provider.models.isNotEmpty()) {
-                                    SelectionHeaderAction(
-                                        text = stringResource(R.string.provider_i18n_models_batch_manage),
-                                        color = MiuixTheme.colorScheme.primary,
-                                        enabled = !isFetching && !isMutatingModel && !reorderState.isDragging,
-                                        onClick = {
-                                            selectedModelIds = emptySet()
-                                            selectionMode = true
-                                        },
-                                    )
-                                }
-                            }
-                            if (canDragReorder) {
-                                Text(
-                                    text = stringResource(R.string.provider_i18n_drag_to_reorder_hint),
-                                    style = MiuixTheme.textStyles.footnote2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                    modifier = Modifier
-                                        .padding(horizontal = 24.dp)
-                                        .padding(bottom = 4.dp),
-                                )
-                            }
-                        }
-                    }
-                }
                 itemsIndexed(
                     items = displayedModels,
                     key = { _, model -> modelRowKey(model) },
@@ -504,7 +583,7 @@ internal fun ProviderModelsTab(
                                 fadeOutSpec = null,
                                 placementSpec = placementSpec,
                             )
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                             .longPressReorderItem(
                                 state = reorderState,
                                 key = modelKey,
@@ -514,6 +593,7 @@ internal fun ProviderModelsTab(
                     ) {
                         ModelCard(
                             model = model,
+                            sourceType = provider.sourceType,
                             protocolBadge = model.effectiveApiProtocolOverride
                                 ?.takeIf { allowProtocolOverride && it != providerProtocol }
                                 ?.shortLabel,
@@ -522,6 +602,8 @@ internal fun ProviderModelsTab(
                             selectionMode = selectionMode,
                             checked = model.id in selectedModelIds,
                             isAnyDragging = reorderState.isDragging,
+                            editPainter = editPainter,
+                            deletePainter = deletePainter,
                             onToggleChecked = {
                                 selectedModelIds = if (model.id in selectedModelIds) {
                                     selectedModelIds - model.id
@@ -532,6 +614,11 @@ internal fun ProviderModelsTab(
                             onEdit = {
                                 if (!reorderState.isDragging) {
                                     onNavigate(AppRoute.ModelEditor(providerId = provider.id, modelId = model.id))
+                                }
+                            },
+                            onDelete = {
+                                if (!reorderState.isDragging) {
+                                    modelToDelete = model
                                 }
                             },
                             onSetCurrent = {
@@ -545,12 +632,16 @@ internal fun ProviderModelsTab(
                                     } catch (failure: ProviderAuthException) {
                                         message = context.getString(
                                             R.string.provider_error,
-                                            failure.message ?: context.getString(R.string.state_ui_model_switching_failed_please_try_again_later_4af439),
+                                            failure.message ?: context.getString(
+                                                R.string.state_ui_model_switching_failed_please_try_again_later_4af439,
+                                            ),
                                         )
                                     } catch (_: Exception) {
                                         message = context.getString(
                                             R.string.provider_error,
-                                            context.getString(R.string.state_ui_model_switching_failed_please_try_again_later_4af439),
+                                            context.getString(
+                                                R.string.state_ui_model_switching_failed_please_try_again_later_4af439,
+                                            ),
                                         )
                                     }
                                 }
@@ -558,38 +649,127 @@ internal fun ProviderModelsTab(
                         )
                     }
                 }
-                item(key = "models_section_gap", contentType = "spacer") {
-                    Spacer(modifier = Modifier.height(24.dp))
+                if (canDragReorder) {
+                    item(key = "drag_hint", contentType = "footer") {
+                        Text(
+                            text = stringResource(R.string.provider_i18n_drag_to_reorder_hint),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                        )
+                    }
                 }
             }
 
             item(key = "bottom_spacer", contentType = "spacer") {
-                // 多选操作栏悬浮在底部时，预留高度避免遮挡最后一个列表项；其余情况与大圆角屏幕下沿保持间距
-                Spacer(
-                    modifier = Modifier
-                        .height(if (selectionMode) 88.dp else 24.dp)
-                        .navigationBarsPadding(),
-                )
+                Spacer(modifier = Modifier.navigationBarsPadding())
             }
         }
 
-        AnimatedVisibility(
-            visible = selectionMode,
+        Column(
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(selectionMotion()) { it } + fadeIn(selectionFade()),
-            exit = slideOutVertically(selectionMotion()) { it } + fadeOut(selectionFade()),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            ModelDeleteBar(
-                selectedCount = selectedModelIds.size,
-                enabled = !isFetching,
-                backdrop = tabBackdrop,
-                onCancel = { selectionMode = false },
-                onDelete = { showBatchDeleteDialog = true },
-            )
+            AnimatedVisibility(
+                visible = !imeVisible && message != null,
+                enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                exit = fadeOut() + scaleOut(targetScale = 0.9f),
+            ) {
+                retainedMessage?.let { feedback ->
+                    val isError = feedback.startsWith(failPrefix)
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                            .border(
+                                width = 0.5.dp,
+                                color = MiuixTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(50),
+                            )
+                            .clickable { message = null }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = feedback,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = if (isError) StatusError else StatusSuccess,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Box(contentAlignment = Alignment.BottomCenter) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !imeVisible && !selectionMode,
+                    enter = slideInVertically(selectionMotion()) { it } + fadeIn(selectionFade()),
+                    exit = slideOutVertically(selectionMotion()) { it } + fadeOut(selectionFade()),
+                ) {
+                    ModelsFloatingToolbar(
+                        isFetching = isFetching,
+                        actionsEnabled = !isFetching && !isMutatingModel,
+                        backdrop = tabBackdrop,
+                        onPullRemoteModels = onPullRemoteModels,
+                        onAddModel = onOpenAddCustomModel,
+                    )
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !imeVisible && selectionMode,
+                    enter = slideInVertically(selectionMotion()) { it } + fadeIn(selectionFade()),
+                    exit = slideOutVertically(selectionMotion()) { it } + fadeOut(selectionFade()),
+                ) {
+                    ModelDeleteBar(
+                        selectedCount = selectedModelIds.size,
+                        enabled = !isFetching && !isMutatingModel,
+                        backdrop = tabBackdrop,
+                        onCancel = { selectionMode = false },
+                        onDelete = { showBatchDeleteDialog = true },
+                    )
+                }
+            }
         }
     }
 
-    val batchConfirmText = stringResource(if (isMutatingModel) R.string.page_deleting_6f941d else R.string.page_delete_3755f5)
+    val deleteConfirmText = stringResource(
+        if (isMutatingModel) R.string.page_deleting_6f941d else R.string.action_delete,
+    )
+    val activeSingleDeleteTarget = modelToDelete ?: retainedModelToDelete
+    val activeSingleDeleteName = activeSingleDeleteTarget?.let { target ->
+        target.displayName.ifBlank { target.modelId }
+    }.orEmpty()
+    val onConfirmSingleDelete: () -> Unit = {
+        val target = activeSingleDeleteTarget
+        if (target != null) {
+            scope.launch {
+                isMutatingModel = true
+                try {
+                    ModelRepository.deleteModel(provider.id, target.id)
+                    RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
+                    message = context.getString(R.string.provider_model_deleted, activeSingleDeleteName)
+                    modelToDelete = null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (throwable: Throwable) {
+                    message = context.getString(
+                        R.string.provider_error,
+                        throwable.message ?: context.getString(R.string.provider_delete_failed),
+                    )
+                    modelToDelete = null
+                } finally {
+                    isMutatingModel = false
+                }
+            }
+        }
+    }
+
     val batchSummary = pluralStringResource(
         R.plurals.provider_selected_delete_summary,
         selectedModelIds.size,
@@ -625,6 +805,24 @@ internal fun ProviderModelsTab(
 
     val overlayBackdrop = currentGlassOverlayBackdrop() ?: tabBackdrop
     GlassDialog(
+        show = modelToDelete != null,
+        backdrop = overlayBackdrop,
+        title = stringResource(R.string.ui_delete_model_cf24da),
+        summary = stringResource(R.string.provider_model_delete_summary, activeSingleDeleteName),
+        onDismissRequest = { if (!isMutatingModel) modelToDelete = null },
+        onDismissFinished = { if (modelToDelete == null) retainedModelToDelete = null },
+    ) {
+        DialogActions(
+            confirmText = deleteConfirmText,
+            cancelEnabled = !isMutatingModel,
+            confirmEnabled = !isMutatingModel,
+            destructive = true,
+            onCancel = { modelToDelete = null },
+            onConfirm = onConfirmSingleDelete,
+        )
+    }
+
+    GlassDialog(
         show = showBatchDeleteDialog,
         backdrop = overlayBackdrop,
         title = stringResource(R.string.ui_delete_model_cf24da),
@@ -632,7 +830,7 @@ internal fun ProviderModelsTab(
         onDismissRequest = { if (!isMutatingModel) showBatchDeleteDialog = false },
     ) {
         DialogActions(
-            confirmText = batchConfirmText,
+            confirmText = deleteConfirmText,
             cancelEnabled = !isMutatingModel,
             confirmEnabled = !isMutatingModel,
             destructive = true,
@@ -643,9 +841,17 @@ internal fun ProviderModelsTab(
 
     RemoteModelImportSheet(
         pending = pendingImport,
-        onDismissRequest = { pendingImport = null },
+        isRefreshing = isFetching,
+        errorMessage = importRefreshError,
+        onRefresh = onPullRemoteModels,
+        onDismissRequest = {
+            if (isFetching) activeFetchJob?.cancel()
+            pendingImport = null
+            importRefreshError = null
+        },
         onConfirm = { pending, adopted ->
             pendingImport = null
+            importRefreshError = null
             scope.launch {
                 isMutatingModel = true
                 try {
@@ -654,7 +860,9 @@ internal fun ProviderModelsTab(
                         RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
                     }
                     message = when {
-                        !sync.applied -> context.getString(R.string.page_the_remote_end_did_not_return_a_usable_conversation__781487)
+                        !sync.applied -> context.getString(
+                            R.string.page_the_remote_end_did_not_return_a_usable_conversation__781487,
+                        )
                         adopted.isEmpty() -> context.getString(R.string.provider_models_up_to_date)
                         else -> context.resources.getQuantityString(
                             R.plurals.provider_models_added,
@@ -705,6 +913,115 @@ private fun SelectionHeaderAction(
     )
 }
 
+/** RikkaHub 风格模型列表底部悬浮工具栏：左侧拉取模型、右侧添加模型，使用 OS4 GlassFloatingToolbar。 */
+@Composable
+private fun ModelsFloatingToolbar(
+    isFetching: Boolean,
+    actionsEnabled: Boolean,
+    backdrop: Backdrop?,
+    onPullRemoteModels: () -> Unit,
+    onAddModel: () -> Unit,
+) {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomPadding = if (navBarBottom > 0.dp) 20.dp + navBarBottom else 28.dp
+    val outSidePadding = PaddingValues(
+        start = 24.dp,
+        top = 8.dp,
+        end = 24.dp,
+        bottom = bottomPadding,
+    )
+    val cornerRadius = GlassFloatingToolbarDefaults.CornerRadius
+    val pillShape = RoundedCornerShape(cornerRadius)
+    val refreshPainter = rememberSymbolPainter(MiuixIcons.Symbol.Refresh)
+    val addPainter = rememberSymbolPainter(MiuixIcons.Symbol.Add)
+
+    GlassFloatingToolbar(
+        backdrop = backdrop,
+        outSidePadding = outSidePadding,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val fetchTextColor = if (actionsEnabled) {
+                MiuixTheme.colorScheme.onSurface
+            } else {
+                MiuixTheme.colorScheme.disabledOnSecondaryVariant
+            }
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(pillShape)
+                    .background(MiuixTheme.colorScheme.secondaryContainer)
+                    .clickable(
+                        enabled = actionsEnabled,
+                        role = Role.Button,
+                        onClick = onPullRemoteModels,
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isFetching) {
+                    InfiniteProgressIndicator(size = 16.dp)
+                } else {
+                    Icon(
+                        painter = refreshPainter,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = fetchTextColor,
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        if (isFetching) R.string.page_retrieving_a880c9 else R.string.provider_i18n_remote_models_btn,
+                    ),
+                    style = MiuixTheme.textStyles.button,
+                    fontWeight = FontWeight.Medium,
+                    color = fetchTextColor,
+                    maxLines = 1,
+                )
+            }
+
+            val addBg = if (actionsEnabled) {
+                MiuixTheme.colorScheme.primary
+            } else {
+                MiuixTheme.colorScheme.primary.copy(alpha = 0.38f)
+            }
+            val addFg = MiuixTheme.colorScheme.onPrimary
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(pillShape)
+                    .background(addBg)
+                    .clickable(
+                        enabled = actionsEnabled,
+                        role = Role.Button,
+                        onClick = onAddModel,
+                    )
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = addPainter,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = addFg,
+                )
+                Text(
+                    text = stringResource(R.string.provider_i18n_add_new_model),
+                    style = MiuixTheme.textStyles.button,
+                    fontWeight = FontWeight.Medium,
+                    color = addFg,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
 /** 多选模式底部操作栏：使用 OS4 GlassFloatingToolbar，避开屏幕底部圆角裁切区。 */
 @Composable
 private fun ModelDeleteBar(
@@ -744,7 +1061,7 @@ private fun ModelDeleteBar(
                 text = if (selectedCount > 0) {
                     pluralStringResource(R.plurals.provider_delete_models_action, selectedCount, selectedCount)
                 } else {
-                    stringResource(R.string.page_delete_3755f5)
+                    stringResource(R.string.action_delete)
                 },
                 enabled = active,
                 onClick = onDelete,
@@ -763,18 +1080,23 @@ private fun ModelDeleteBar(
 @Composable
 private fun ModelCard(
     model: Model,
+    sourceType: String,
     protocolBadge: String?,
     enabled: Boolean,
     isSelected: Boolean,
     selectionMode: Boolean,
     checked: Boolean,
     isAnyDragging: Boolean,
+    editPainter: Painter,
+    deletePainter: Painter,
     onToggleChecked: () -> Unit,
     onEdit: () -> Unit,
+    onDelete: () -> Unit,
     onSetCurrent: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val showPrimaryBorder = (isSelected && !selectionMode) || (selectionMode && checked)
+    val displayTitle = model.displayName.ifBlank { model.modelId }
     val contextTag = model.effectiveContextWindow?.let { contextWindow ->
         stringResource(
             R.string.provider_context_tag,
@@ -799,18 +1121,28 @@ private fun ModelCard(
                 onClick = if (selectionMode) onToggleChecked else onSetCurrent,
             )
             .padding(
-                start = 16.dp,
+                start = 14.dp,
                 top = 12.dp,
-                end = if (selectionMode) 16.dp else 8.dp,
+                end = if (selectionMode) 14.dp else 6.dp,
                 bottom = 12.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        ModelAvatar(
+            modelId = model.modelId,
+            sourceType = sourceType,
+            displayName = model.displayName,
+            size = 38.dp,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
-                text = model.displayName,
-                fontSize = MiuixTheme.textStyles.headline1.fontSize,
-                fontWeight = FontWeight.Medium,
+                text = displayTitle,
+                style = MiuixTheme.textStyles.headline1,
+                fontWeight = FontWeight.SemiBold,
                 color = if (isSelected && !selectionMode) {
                     MiuixTheme.colorScheme.primary
                 } else {
@@ -819,18 +1151,19 @@ private fun ModelCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = model.modelId,
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+            if (model.modelId.isNotBlank() && displayTitle != model.modelId) {
+                Text(
+                    text = model.modelId,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = 4.dp),
             ) {
                 protocolBadge?.let { badge ->
                     TagChip(text = badge, tone = TagChipTone.Normal)
@@ -850,7 +1183,7 @@ private fun ModelCard(
                 }
             }
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         if (selectionMode) {
             Checkbox(
                 state = if (checked) ToggleableState.On else ToggleableState.Off,
@@ -858,13 +1191,42 @@ private fun ModelCard(
                 enabled = enabled,
             )
         } else {
-            IconButton(onClick = onEdit, enabled = enabled && !isAnyDragging) {
-                Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Tune),
-                    contentDescription = stringResource(R.string.ui_edit_model_parameters_ba4864),
-                    modifier = Modifier.size(22.dp),
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                )
+            val actionEnabled = enabled && !isAnyDragging
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onEdit,
+                    enabled = actionEnabled,
+                    minWidth = 36.dp,
+                    minHeight = 36.dp,
+                ) {
+                    Icon(
+                        painter = editPainter,
+                        contentDescription = stringResource(R.string.ui_edit_model_parameters_ba4864),
+                        modifier = Modifier.size(20.dp),
+                        tint = if (actionEnabled) {
+                            MiuixTheme.colorScheme.onSurfaceVariantActions
+                        } else {
+                            MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                        },
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    enabled = actionEnabled,
+                    minWidth = 36.dp,
+                    minHeight = 36.dp,
+                ) {
+                    Icon(
+                        painter = deletePainter,
+                        contentDescription = stringResource(R.string.ui_delete_model_cf24da),
+                        modifier = Modifier.size(20.dp),
+                        tint = if (actionEnabled) {
+                            MiuixTheme.colorScheme.error
+                        } else {
+                            MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                        },
+                    )
+                }
             }
         }
     }

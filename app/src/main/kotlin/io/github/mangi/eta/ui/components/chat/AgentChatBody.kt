@@ -580,6 +580,8 @@ private fun AgentChatScaffold(
                     AgentChatBottomBar(
                         conversationKey = conversationKey,
                         input = input,
+                        modelPickerState = modelPickerState,
+                        onModelSelected = onModelSelected,
                         imeAvoidanceEnabled = !isDrawerOpen,
                         isCompacting = isCompacting,
                         contextUsage = contextUsage,
@@ -1471,6 +1473,8 @@ internal fun AgentChatBottomBar(
     imeAvoidanceEnabled: Boolean,
     conversationKey: String? = null,
     input: String,
+    modelPickerState: AgentModelPickerUiState = AgentModelPickerUiState(),
+    onModelSelected: (String) -> Unit = {},
     isCompacting: Boolean,
     contextUsage: AgentContextUsageUi,
     showContextUsage: Boolean,
@@ -1582,6 +1586,8 @@ internal fun AgentChatBottomBar(
                     AgentChatInputBar(
                         conversationKey = conversationKey,
                         input = input,
+                        modelPickerState = modelPickerState,
+                        onModelSelected = onModelSelected,
                         isCompacting = isCompacting,
                         contextUsage = contextUsage,
                         showContextUsage = showContextUsage,

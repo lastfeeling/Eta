@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -47,6 +46,7 @@ import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -94,6 +94,8 @@ import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.squircle.squircleBorder
+import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.BottomBarBackdrop
 import io.github.mangi.eta.ui.components.StatusWarning
@@ -277,20 +279,25 @@ internal fun ConversationPaneTopBar(
 
 @Composable
 private fun PaneBrandHeader(modifier: Modifier = Modifier) {
+    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val borderColor = MiuixTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.16f else 0.08f)
     Row(
         modifier = modifier.padding(start = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier.size(28.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_splash_mascot),
-                contentDescription = null,
-                modifier = Modifier.requiredSize(48.dp),
-            )
-        }
+        Image(
+            painter = painterResource(R.drawable.ic_eta_brand_icon),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(28.dp)
+                .squircleClip(8.dp)
+                .squircleBorder(
+                    width = 0.5.dp,
+                    color = borderColor,
+                    cornerRadius = 8.dp,
+                ),
+        )
         Spacer(Modifier.width(8.dp))
         Text(
             text = stringResource(R.string.app_name),

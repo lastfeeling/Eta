@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Assistant foreground service & overlay suggestions -->
-    <string name="voice_i18n_fg_listening">Eta 正在聆听</string>
-    <string name="voice_i18n_fg_speaking">Eta 正在朗读</string>
+    <string name="voice_i18n_fg_listening">doro 正在聆听</string>
+    <string name="voice_i18n_fg_speaking">doro 正在朗读</string>
     <string name="voice_i18n_fg_channel_name">助手语音</string>
     <string name="voice_i18n_fg_content_text">仅在助手浮窗可见时运行</string>
     <string name="voice_i18n_fg_action_stop">停止</string>

@@ -18,6 +18,30 @@ class HyperOsPowerPolicyTest {
     }
 
     @Test
+    fun `只接管双指长按识屏快捷动作`() {
+        assertTrue(
+            HyperOsPowerPolicy.isTwoFingerScreenSearchShortcut(
+                "launch_xiaoai_screen_identification",
+                "two_gesture_long_press",
+            )
+        )
+        assertTrue(
+            HyperOsPowerPolicy.isTwoFingerScreenSearchShortcut(
+                "start_screen_recognition",
+                "two_finger_long_press",
+            )
+        )
+        for (action in listOf("launch_voice_assistant", "screen_shot", "launch_ai_memory", "", null)) {
+            assertFalse(HyperOsPowerPolicy.isTwoFingerScreenSearchShortcut(action, "two_gesture_long_press"))
+        }
+        for (source in listOf("long_press_power_key", "three_gesture_down", "three_gesture_up", "", null)) {
+            assertFalse(
+                HyperOsPowerPolicy.isTwoFingerScreenSearchShortcut("launch_xiaoai_screen_identification", source)
+            )
+        }
+    }
+
+    @Test
     fun `去重闸门在窗口内抑制重复触发且失败不锁死`() {
         val gate = HyperOsPowerDispatchGate(dedupWindowMs = 1_000L)
 

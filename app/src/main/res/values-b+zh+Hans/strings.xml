@@ -20,10 +20,10 @@
   <string name="browser_clear_shared_data">清除全部浏览器数据</string>
   <string name="browser_clear_shared_data_message">将关闭全部页面，清除 Cookie、缓存和网站数据，包括登录状态。</string>
   <string name="browser_user_action_failed">浏览器操作未完成，请重试。</string>
-  <string name="browser_stage_running">Eta 正在浏览</string>
+  <string name="browser_stage_running">doro 正在浏览</string>
   <string name="browser_stage_user_controlling">你正在接管浏览器</string>
   <string name="browser_stage_takeover">接管</string>
-  <string name="browser_stage_resume_ai">交还 Eta</string>
+  <string name="browser_stage_resume_ai">交还 doro</string>
   <string name="browser_stage_expand">展开浏览器舞台</string>
   <string name="browser_stage_collapse">收起为微缩胶囊</string>
   <string name="browser_stage_fullscreen">全屏打开浏览器</string>
@@ -43,11 +43,11 @@
   <string name="settings_language">语言</string>
   <string name="settings_language_system">跟随系统</string>
   <string name="xposed_description">系统级 AI Agent，解锁 Gemini 与一圈即搜，集成浏览器、终端与设备工具</string>
-  <string name="agent_accessibility_label">Eta Agent</string>
+  <string name="agent_accessibility_label">doro Agent</string>
   <string name="agent_accessibility_description">读取屏幕内容并执行点击、滑动、文字输入等操作，协助 Agent 完成任务。</string>
-  <string name="notification_history_service_label">Eta 通知历史</string>
-  <string name="voice_interaction_service_label">Eta</string>
-  <string name="recognition_service_label">Eta 语音识别</string>
+  <string name="notification_history_service_label">doro 通知历史</string>
+  <string name="voice_interaction_service_label">doro</string>
+  <string name="recognition_service_label">doro 语音识别</string>
   <string name="action_back">返回</string>
   <string name="action_cancel">取消</string>
   <string name="action_confirm">确认</string>
@@ -277,7 +277,7 @@
   <string name="overlay_substatus_finished">已完成</string>
   <string name="overlay_substatus_failed">执行失败</string>
   <string name="overlay_result_done">完成</string>
-  <string name="overlay_result_open_eta">回到 Eta</string>
+  <string name="overlay_result_open_eta">回到 doro</string>
   <string name="overlay_pause">暂停</string>
   <string name="overlay_resume">继续</string>
   <string name="tool_observe_screen">观察屏幕</string>
@@ -329,7 +329,7 @@
   <string name="overlay_peek_restore">%1$s，点击呼出浮窗</string>
   <string name="overlay_tuck_edge">贴边收起</string>
   <string name="overlay_restore_top_capsule">恢复顶部胶囊</string>
-  <string name="overlay_supplement_hint">补充指令，Eta 会继续当前任务</string>
+  <string name="overlay_supplement_hint">补充指令，doro 会继续当前任务</string>
   <string name="overlay_send">发送</string>
   <string name="overlay_stopping">停止中</string>
   <string name="overlay_paused">已暂停</string>
@@ -344,9 +344,9 @@
   <string name="conversation_section_history">历史对话</string>
   <string name="conversation_section_today">今天</string>
   <string name="conversation_dock_models">模型</string>
-  <string name="conversation_preview_reasoning">Eta 正在思考</string>
+  <string name="conversation_preview_reasoning">doro 正在思考</string>
   <string name="conversation_preview_tool_call">调用工具：%1$s</string>
-  <string name="conversation_preview_empty">直接输入问题，必要时 Eta 会操作手机</string>
+  <string name="conversation_preview_empty">直接输入问题，必要时 doro 会操作手机</string>
   <string name="ui_core_memory_user_name_long_term_preferences_aa6ff9"># 核心记忆
 - 用户名字：
 - 长期偏好：</string>
@@ -704,7 +704,7 @@
   <string name="page_didn_t_get_root_permissions_23efb3">未获得 root 权限</string>
   <string name="page_document_49deaf">文件</string>
   <string name="page_enter_path_ec5f01">输入路径</string>
-  <string name="page_eta_is_executing_032532">Eta 正在执行…</string>
+  <string name="page_eta_is_executing_032532">doro 正在执行…</string>
   <string name="page_folder_46ecac">文件夹</string>
   <string name="page_google_app_is_already_a_system_priv_app_4f33b0">Google App 已是系统 priv-app</string>
   <string name="page_google_app_not_installed_2e3e55">未安装 Google App</string>
@@ -750,10 +750,10 @@
   <string name="page_unauthorized_86bddc">未授权</string>
   <string name="page_use_standard_chat_completions_ee4b1a">使用 Chat Completions API</string>
   <string name="page_using_typed_items_with_semantic_streaming_events_f9c906">使用 Responses API、typed Items 与语义化流式事件</string>
-  <string name="voice_input_hint">发消息问 Eta…</string>
+  <string name="voice_input_hint">发消息问 doro…</string>
   <string name="voice_send">发送</string>
-  <string name="voice_handoff_pull">继续上拉进入 Eta</string>
-  <string name="voice_handoff_release">松手进入 Eta</string>
+  <string name="voice_handoff_pull">继续上拉进入 doro</string>
+  <string name="voice_handoff_release">松手进入 doro</string>
   <string name="tool_ui_agent_browser_a66bd5">Agent 浏览器</string>
   <string name="tool_ui_coloros_notes_6c324c">ColorOS 便签</string>
   <string name="tool_ui_coloros_recording_a4e425">ColorOS 录音</string>
@@ -1152,9 +1152,9 @@
   <string name="permission_status_disabled">未启用</string>
   <string name="chat_edit_replace_later">发送后将替换此消息及之后内容</string>
   <string name="chat_edit_replace_message">发送后将替换此消息</string>
-  <string name="chat_eta_working">Eta 正在执行…</string>
-  <string name="chat_input_hint">和 Eta 聊聊</string>
-  <string name="chat_input_reply_hint">回复 Eta</string>
+  <string name="chat_eta_working">doro 正在执行…</string>
+  <string name="chat_input_hint">和 doro 聊聊</string>
+  <string name="chat_input_reply_hint">回复 doro</string>
   <string name="chat_stop">停止</string>
   <string name="chat_send">发送</string>
   <string name="chat_reasoning_effort">思考强度，当前为 %1$s</string>

@@ -3,6 +3,7 @@ package io.github.mangi.eta.hook.system
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.os.Process
 import io.github.mangi.eta.core.ModuleConfig
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,6 +18,42 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], application = Application::class)
 class ContextualSearchCallerPolicyTest {
     private val context get() = RuntimeEnvironment.getApplication()
+
+    @Test
+    fun `允许system_server同进程触发并拒绝其他UID或进程`() {
+        assertTrue(
+            ContextualSearchCallerPolicy.allowsSystemServerInProcessCaller(
+                callingUid = Process.SYSTEM_UID,
+                callingPid = 1234,
+                myPid = 1234,
+                searchEnabled = true,
+            )
+        )
+        assertFalse(
+            ContextualSearchCallerPolicy.allowsSystemServerInProcessCaller(
+                callingUid = Process.SYSTEM_UID,
+                callingPid = 1234,
+                myPid = 1234,
+                searchEnabled = false,
+            )
+        )
+        assertFalse(
+            ContextualSearchCallerPolicy.allowsSystemServerInProcessCaller(
+                callingUid = Process.SYSTEM_UID,
+                callingPid = 5678,
+                myPid = 1234,
+                searchEnabled = true,
+            )
+        )
+        assertFalse(
+            ContextualSearchCallerPolicy.allowsSystemServerInProcessCaller(
+                callingUid = 10123,
+                callingPid = 1234,
+                myPid = 1234,
+                searchEnabled = true,
+            )
+        )
+    }
 
     @Test
     fun `允许系统桌面与小爱调用导航搜索`() {

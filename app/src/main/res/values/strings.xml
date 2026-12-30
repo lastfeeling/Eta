@@ -23,13 +23,13 @@
   <string name="permission_local_network_settings_unavailable">Could not open settings. Open Eta’s app permissions in system settings to allow Nearby devices.</string>
   <string name="settings_language">Language</string>
   <string name="settings_language_system">Follow system</string>
-  <string name="app_name" translatable="false">Eta</string>
+  <string name="app_name" translatable="false">doro</string>
   <string name="xposed_description">A system-level AI agent that enables Gemini and Circle to Search, and integrates browser, terminal, and device tools.</string>
-  <string name="agent_accessibility_label">Eta Agent</string>
+  <string name="agent_accessibility_label">doro Agent</string>
   <string name="agent_accessibility_description">Read screen content and perform taps, swipes, text input, and other actions to help the agent complete tasks.</string>
-  <string name="notification_history_service_label">Eta notification history</string>
-  <string name="voice_interaction_service_label">Eta</string>
-  <string name="recognition_service_label">Eta speech recognition</string>
+  <string name="notification_history_service_label">doro notification history</string>
+  <string name="voice_interaction_service_label">doro</string>
+  <string name="recognition_service_label">doro speech recognition</string>
   <string name="action_back">Back</string>
   <string name="action_cancel">Cancel</string>
   <string name="action_confirm">Confirm</string>
@@ -265,9 +265,9 @@
   <string name="conversation_section_history">History</string>
   <string name="conversation_section_today">Today</string>
   <string name="conversation_dock_models">Models</string>
-  <string name="conversation_preview_reasoning">Eta is reasoning</string>
+  <string name="conversation_preview_reasoning">doro is reasoning</string>
   <string name="conversation_preview_tool_call">Tool call: %1$s</string>
-  <string name="conversation_preview_empty">Ask anything. Eta can operate your device when needed</string>
+  <string name="conversation_preview_empty">Ask anything. doro can operate your device when needed</string>
   <string name="overlay_reasoning">Reasoning</string>
   <string name="overlay_supplement_received">Additional input received. Continuing</string>
   <string name="overlay_hosted_tool_running">Running %1$s</string>
@@ -277,7 +277,7 @@
   <string name="overlay_substatus_finished">Completed</string>
   <string name="overlay_substatus_failed">Failed</string>
   <string name="overlay_result_done">Done</string>
-  <string name="overlay_result_open_eta">Open Eta</string>
+  <string name="overlay_result_open_eta">Open doro</string>
   <string name="overlay_pause">Pause</string>
   <string name="overlay_resume">Resume</string>
   <string name="overlay_supplement">Add input</string>
@@ -285,7 +285,7 @@
   <string name="overlay_peek_restore">%1$s. Tap to restore floating window</string>
   <string name="overlay_tuck_edge">Dock to edge</string>
   <string name="overlay_restore_top_capsule">Restore top capsule</string>
-  <string name="overlay_supplement_hint">Add instructions; Eta continues the current task</string>
+  <string name="overlay_supplement_hint">Add instructions; doro continues the current task</string>
   <string name="overlay_send">Send</string>
   <string name="overlay_stopping">Stopping</string>
   <string name="overlay_paused">Paused</string>
@@ -338,10 +338,10 @@
   <string name="tool_status_unknown">Result unknown</string>
   <string name="voice_listening">Listening...</string>
   <string name="voice_tap_to_speak">Tap to speak</string>
-  <string name="voice_input_hint">Message Eta…</string>
+  <string name="voice_input_hint">Message doro…</string>
   <string name="voice_send">Send</string>
-  <string name="voice_handoff_pull">Pull up to open Eta</string>
-  <string name="voice_handoff_release">Release to open Eta</string>
+  <string name="voice_handoff_pull">Pull up to open doro</string>
+  <string name="voice_handoff_release">Release to open doro</string>
   <string name="ui_core_memory_user_name_long_term_preferences_aa6ff9"># core memory
 - User name:
 - Long-term preferences:</string>
@@ -708,7 +708,7 @@
   <string name="page_didn_t_get_root_permissions_23efb3">Didn\'t get root permissions</string>
   <string name="page_document_49deaf">document</string>
   <string name="page_enter_path_ec5f01">Enter path</string>
-  <string name="page_eta_is_executing_032532">Eta is executing…</string>
+  <string name="page_eta_is_executing_032532">doro is executing…</string>
   <string name="page_folder_46ecac">folder</string>
   <string name="page_google_app_is_already_a_system_priv_app_4f33b0">Google App is already a system priv-app</string>
   <string name="page_google_app_not_installed_2e3e55">Google App not installed</string>
@@ -1160,9 +1160,9 @@
   <string name="permission_status_disabled">Not enabled</string>
   <string name="chat_edit_replace_later">Sending will replace this message and everything after it</string>
   <string name="chat_edit_replace_message">Sending will replace this message</string>
-  <string name="chat_eta_working">Eta is working…</string>
-  <string name="chat_input_hint">Talk to Eta</string>
-  <string name="chat_input_reply_hint">Reply to Eta</string>
+  <string name="chat_eta_working">doro is working…</string>
+  <string name="chat_input_hint">Talk to doro</string>
+  <string name="chat_input_reply_hint">Reply to doro</string>
   <string name="chat_stop">Stop</string>
   <string name="chat_send">Send</string>
   <string name="chat_reasoning_effort">Reasoning effort: %1$s</string>

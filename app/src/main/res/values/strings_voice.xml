@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Assistant foreground service & overlay suggestions -->
-    <string name="voice_i18n_fg_listening">Eta is listening</string>
-    <string name="voice_i18n_fg_speaking">Eta is reading aloud</string>
+    <string name="voice_i18n_fg_listening">doro is listening</string>
+    <string name="voice_i18n_fg_speaking">doro is reading aloud</string>
     <string name="voice_i18n_fg_channel_name">Assistant voice</string>
     <string name="voice_i18n_fg_content_text">Active only while the assistant overlay is visible</string>
     <string name="voice_i18n_fg_action_stop">Stop</string>

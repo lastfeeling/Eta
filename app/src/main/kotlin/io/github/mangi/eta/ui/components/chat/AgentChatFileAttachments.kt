@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -50,6 +51,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -269,14 +271,17 @@ internal fun AgentAttachmentPickerButton(
         anchorBottomPx = buttonBottomPx,
         measuredHeightPx = measuredPopupHeightPx,
     )
+    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val buttonBg = MiuixTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.12f else 0.075f)
+    val iconTint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f)
     val buttonInteractionSource = remember { MutableInteractionSource() }
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(36.dp)
                 .glassPopupAnchor(
                     anchor = popupAnchor,
-                    cornerRadius = 17.dp,
+                    cornerRadius = 18.dp,
                 )
                 .onGloballyPositioned {
                     val bounds = it.boundsInWindow()
@@ -301,14 +306,21 @@ internal fun AgentAttachmentPickerButton(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
-                contentDescription = stringResource(R.string.ui_add_attachment_dba9e8),
+            Box(
                 modifier = Modifier
-                    .size(23.dp)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(buttonBg, CircleShape)
                     .glassPopupAnchorContent(popupAnchor),
-                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                    contentDescription = stringResource(R.string.ui_add_attachment_dba9e8),
+                    modifier = Modifier.size(19.dp),
+                    tint = iconTint,
+                )
+            }
         }
         val overlayBackdrop = currentGlassOverlayBackdrop() ?: glassBackdrop
         val optionIcons = listOf(
@@ -329,12 +341,20 @@ internal fun AgentAttachmentPickerButton(
                 sizing = GlassPopupSizing(maxHeight = popupLayout.maxHeight),
                 onMeasured = { measuredPopupHeightPx = it.height },
                 anchorContent = {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
-                        contentDescription = null,
-                        modifier = Modifier.size(23.dp),
-                        tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(buttonBg, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp),
+                            tint = iconTint,
+                        )
+                    }
                 },
             ) {
                 options.forEachIndexed { index, option ->

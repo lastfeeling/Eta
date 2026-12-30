@@ -3,9 +3,17 @@ package io.github.mangi.eta.hook.system
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Process
 import io.github.mangi.eta.core.ModuleConfig
 
 internal object ContextualSearchCallerPolicy {
+    fun allowsSystemServerInProcessCaller(
+        callingUid: Int,
+        callingPid: Int,
+        myPid: Int,
+        searchEnabled: Boolean,
+    ): Boolean = searchEnabled && callingUid == Process.SYSTEM_UID && callingPid == myPid
+
     fun allowsHyperOsCaller(
         context: Context,
         callingPackages: Array<String>,
